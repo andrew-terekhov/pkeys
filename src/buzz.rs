@@ -66,10 +66,9 @@ fn call(serial: u32, answer: bool, [to, path, interface, name]: [&str; 4], kind:
     m.0
 }
 
-/// How strong and how long, in milliseconds. The keyboard of Orchard has 0.8 for as long on an iPhone XR: this is a
-/// third softer.
-const STRENGTH: f64 = 0.52;
-const LENGTH: u32 = 18;
+/// How strong and how long, in milliseconds. The keyboard of Orchard has 0.8 and 18 on an iPhone XR.
+const STRENGTH: f64 = 0.36;
+const LENGTH: u32 = 11;
 
 /// `Vibrate(app, [(strength, length)])`. The user's profile counts for it as for any other feedback.
 fn press(serial: u32) -> Vec<u8> {

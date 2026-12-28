@@ -1,6 +1,11 @@
 <?xml version="1.0"?>
 <!-- Test compositor: every window maximized without server-side decorations, as on a phone. -->
 <labwc_config>
+  <keyboard>
+    <default />
+    <keybind key="W-s"><action name="Execute" command="touch /tmp/super-s" /></keybind>
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="touch /tmp/super" /></keybind>
+  </keyboard>
   <windowRules>
     <windowRule identifier="*" serverDecoration="no">
       <action name="Maximize"/>

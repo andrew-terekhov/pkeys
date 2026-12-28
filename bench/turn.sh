@@ -9,6 +9,6 @@ o="wlr-randr --output HEADLESS-1"; $o --custom-mode 828x1792 --scale 2; foot sh 
 python3 /ptr.py 896 414 "tap 448 300"; /out/pkeys-amd64 hide; sleep .6; /out/pkeys-amd64 show; sleep .6
 python3 /ptr.py 896 414 "tap 448 300"; $o --transform normal; sleep .6; grim /out/turn-2.png
 $o --scale 2.5; sleep .6; grim /out/turn-3.png
-python3 /ptr.py 331 717 "tap 25 680"; for i in $(seq 30); do /out/pkeys-amd64 toggle; sleep .04; done; /out/pkeys-amd64 show; sleep .5
+python3 /ptr.py 331 717 "tap 70 688"; for i in $(seq 30); do /out/pkeys-amd64 toggle; sleep .04; done; /out/pkeys-amd64 show; sleep .5
 /out/pkeys-amd64 quit; sleep .3; jobs | grep pkeys; cat /tmp/l; ls /tmp/r'
 magick out/turn-1.png out/turn-2.png out/turn-3.png -resize x700 +append out/turn.png

@@ -3,19 +3,18 @@
 # that has no screen: nothing of it touches the desktop. Tells how long a press takes until the key and the picture.
 H=$(cd "$(dirname "$0")" && pwd); D=$(mktemp -d); mkdir -m700 $D/run; mkdir $D/c; cp "$H/rc.xml" $D/c/; J=()
 stop() { kill ${J[@]} 2>/dev/null; sleep .3; rm -r "$D"; }; trap stop EXIT
-stock=(); while IFS= read -r -d '' a; do stock+=("$a"); done </proc/$(cat /run/user/$(id -u)/omarchy-keyboard.pid)/cmdline
-export XDG_RUNTIME_DIR=$D/run WVKBD_STATE_FILE=$D/state; unset WAYLAND_DISPLAY DISPLAY
+export XDG_RUNTIME_DIR=$D/run XDG_CONFIG_HOME=$D/config PSHELL_FONTS=$H/../fonts WVKBD_STATE_FILE=$D/state; unset WAYLAND_DISPLAY DISPLAY
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 labwc -C $D/c >$D/labwc.log 2>&1 & J+=($!)
 sleep 2; export WAYLAND_DISPLAY=wayland-0; [ -S $D/run/wayland-0 ] || { tail -5 $D/labwc.log; exit 1; }
 wlr-randr --output HEADLESS-1 --custom-mode 828x1792@60 --scale 2
 foot sh -c "cat >$D/got" >/dev/null 2>&1 & J+=($!); sleep 1.5
 taps() { local a=(); for i in $(seq 25); do a+=("tap $1 $2 70" "wait $((90 + i * 7 % 17))"); done; python3 $H/ptr.py 414 896 "${a[@]}" >/dev/null; }
 PKEYS_PROF=1 WAYLAND_DEBUG=client "$H/$1" 2>>$D/pkeys.log & P=$!; J+=($P); sleep 1.5
-taps 300 736; sleep .2; echo ==== >>$D/pkeys.log   # j: nothing behind it
-taps 24 680; grim $H/bench.png; grep MB <(awk '/VmRSS/{print $2/1024 " MB"}' /proc/$P/status); grep -E 'late|error' $D/pkeys.log
-echo ==== >>$D/pkeys.log; taps 125 848; "$H/$1" hide; sleep .8; awk '/VmRSS/{print "hidden " $2/1024 " MB"}' /proc/$P/status; cp $D/pkeys.log $H/last.log
+taps 288 705; sleep .2; echo ==== >>$D/pkeys.log   # j: nothing behind it
+taps 105 651; grim $H/bench.png; grep MB <(awk '/VmRSS/{print $2/1024 " MB"}' /proc/$P/status); grep -E 'late|error' $D/pkeys.log
+echo ==== >>$D/pkeys.log; taps 87 867; echo ==== >>$D/pkeys.log; python3 $H/ptr.py 414 896 "tap 78 813" "wait 600" >/dev/null; awk '/VmRSS/{print "emoji " $2/1024 " MB"}' /proc/$P/status; grim $H/bench-emoji.png; "$H/$1" hide; sleep .8; awk '/VmRSS/{print "hidden " $2/1024 " MB"}' /proc/$P/status; cp $D/pkeys.log $H/last.log
 kill $P; sleep .5
-WAYLAND_DEBUG=client "${stock[@]}" >/dev/null 2>$D/stock.log & P=$!; J+=($P); sleep 1; kill -USR2 $P; sleep 1
+WAYLAND_DEBUG=client omarchy-keyboard run >/dev/null 2>$D/stock.log & P=$!; J+=($P); sleep 1; kill -USR2 $P; sleep 1
 taps 200 736; grim $H/bench-stock.png; awk '/VmRSS/{print "stock " $2/1024 " MB"}' /proc/$P/status
 python3 - $D <<'P'
 import re, sys
@@ -34,9 +33,9 @@ def table(name, lines):
         elif re.search(r'-> .*wl_surface[@#]\d+\.commit', l) and pic is None and new: pic = x; C.append(x - down)
     f = lambda v: 'none' if not v else f'{sorted(v)[len(v)//2]:.2f} usual, {max(v):.2f} worst of {len(v)}'
     print(f'{name}: press to key {f(K)} | press to picture {f(C)} ms')
-a, b, c = open(sys.argv[1] + '/pkeys.log', errors='replace').read().split('====')
+a, b, c, e = open(sys.argv[1] + '/pkeys.log', errors='replace').read().split('====')
 table('pkeys, plain letter ', a.splitlines()); table('pkeys, letter with more', b.splitlines())
-table('pkeys, language   ', c.splitlines()); table('stock', open(sys.argv[1] + '/stock.log', errors='replace').read().splitlines())
+table('pkeys, language   ', c.splitlines()); table('pkeys, emoji      ', e.splitlines()); table('stock', open(sys.argv[1] + '/stock.log', errors='replace').read().splitlines())
 s = [float(x) for x in re.findall(r'on the screen ([\d.]+)', a + b + c)]
 if s: print(f'pkeys, press to shown by the compositor: {sorted(s)[len(s)//2]:.1f} usual, {max(s):.1f} worst of {len(s)} ms')
 P

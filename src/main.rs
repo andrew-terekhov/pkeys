@@ -3,20 +3,29 @@
 
 mod board;
 mod buzz;
+mod config;
+mod emoji;
 mod keymap;
 mod look;
+mod place;
+mod policy;
 mod screen;
 
-use board::{Board, Touch, Typed};
+use board::{Board, Shape, Touch, Typed};
 use buzz::Buzz;
+use config::Config;
 use keymap::Stroke;
 use look::Look;
+use place::Place;
+use policy::{Do, Policy};
 use pshell_kit::draw::motion::Spring;
 use screen::Screen;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
+use std::process::Stdio;
 use wayland_client::backend::WaylandError;
 use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
@@ -32,18 +41,22 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1};
 
+/// The labwc of Orchard knows a keyboard by the start of this: its overview keeps it with the window it was up in.
+const NAME: &str = "wvkbd-pkeys";
 /// The mouse is a finger too, with a number that no real one has.
 const MOUSE: i32 = -1;
 /// Wider than this is a phone on its side: lower rows, and room for the notch and the round corners.
 const SIDEWAYS: i32 = 600;
 
-/// The height of a row, and of the one above the letters, what stays free beside the keys, and below them, in dp.
-fn shape(w: i32) -> (f32, (f32, f32, f32)) {
-    if w > SIDEWAYS { (42.0, (32.0, 44.0, 10.0)) } else { (56.0, (38.0, 4.0, 20.0)) }
+fn shape(w: i32) -> Shape {
+    if w > SIDEWAYS {
+        Shape { row: 42.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 }
+    } else {
+        Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 }
+    }
 }
 fn height(w: i32) -> i32 {
-    let (row, (extra, _, foot)) = shape(w);
-    (4.0 * row + 6.0 + extra + foot) as i32
+    shape(w).height()
 }
 
 /// Seconds on the clock that the compositor's events use as well.
@@ -84,6 +97,10 @@ struct App {
     /// Something was drawn that the compositor doesn't have yet.
     owed: bool,
     buzz: Buzz,
+    /// Only when it is the keyboard of the desktop.
+    place: Option<Place>,
+    policy: Policy,
+    config: Config,
     look: Look,
     board: Board,
     /// How much of it is below the edge of the screen: 0 is up, 1 is away.
@@ -104,13 +121,44 @@ struct App {
 }
 
 impl App {
+    /// What the user chose, or the theme of the system, may be another now.
+    fn choose(&mut self) {
+        self.config = Config::read();
+        self.board.changed |= self.look.paint(self.config.colors());
+        if self.board.choose(&self.config.languages) {
+            self.look.cool();
+            (self.board.k, self.fitted.0) = (0.0, 0);
+        }
+    }
+
+    fn up(&self) -> bool {
+        self.role.is_some() && self.away.to == 0.0
+    }
+
+    fn follow(&mut self, d: Option<Do>) {
+        match d {
+            Some(Do::Show) => self.show(),
+            Some(Do::Hide) => self.hide(),
+            None => {}
+        }
+    }
+
+    fn person(&mut self, what: &str) {
+        let d = self.policy.person(what, self.up(), clock());
+        self.follow(d);
+    }
+
     fn show(&mut self) {
+        self.choose();
+        if let Some(p) = &mut self.place {
+            p.up(true);
+        }
         self.away.go(0.0, 0.0);
         if self.role.is_some() {
             return;
         }
         let layer = zwlr_layer_shell_v1::Layer::Overlay;
-        let role = self.shell.get_layer_surface(&self.surface, None, layer, "pkeys".into(), &self.qh, ());
+        let role = self.shell.get_layer_surface(&self.surface, None, layer, NAME.into(), &self.qh, ());
         role.set_anchor(Anchor::Bottom | Anchor::Left | Anchor::Right);
         role.set_keyboard_interactivity(KeyboardInteractivity::None);
         self.role = Some(role);
@@ -133,6 +181,9 @@ impl App {
         if self.role.is_none() {
             return;
         }
+        if let Some(p) = &mut self.place {
+            p.up(false);
+        }
         self.board.let_all_go();
         self.touches.clear();
         self.away.go(1.0, 0.0);
@@ -148,6 +199,7 @@ impl App {
         // Nothing of it stays in memory while it is away.
         self.screen.resize(1, 1);
         self.look.forget();
+        self.board.page = 0;
         self.fitted.0 = 0;
         self.owed = false;
         self.away.jump(1.0);
@@ -155,12 +207,16 @@ impl App {
 
     fn command(&mut self, what: &str) {
         match what {
-            "show" => self.show(),
-            "hide" => self.hide(),
-            "toggle" if self.role.is_some() && self.away.to == 0.0 => self.hide(),
-            "toggle" => self.show(),
+            "show" | "hide" => self.person(what),
+            "toggle" => self.person(if self.up() { "hide" } else { "show" }),
+            "reload" => self.choose(),
             "quit" => self.over = true,
-            _ => {}
+            _ => {
+                if let Some(fact) = what.strip_prefix("fact ") {
+                    let d = self.policy.fact(fact, self.up(), clock());
+                    self.follow(d);
+                }
+            }
         }
     }
 
@@ -202,23 +258,19 @@ impl App {
                 Typed::Char(c, with) => keymap::stroke(c).map(|s| (s, with)),
                 Typed::Key(code, with) => Some((Stroke { code, shift: false, group: 0 }, with)),
                 Typed::Hide => {
-                    self.hide();
+                    self.person("hide");
+                    None
+                }
+                Typed::Dictate => {
+                    self.dictate();
                     None
                 }
             };
-            let Some((s, with)) = stroke else { continue };
-            // Ctrl+С on the Russian page is the Ctrl+C that apps know: the same key, in Latin.
-            let group = if with & (keymap::CTRL | keymap::ALT) != 0 { 0 } else { s.group };
-            let with = with | if s.shift { keymap::SHIFT } else { 0 };
-            let time = (clock() * 1000.0) as u64 as u32;
-            let other = with != 0 || group != 0;
-            if other {
-                self.keys.modifiers(with, 0, 0, group);
+            if let Some((s, with)) = stroke {
+                self.stroke(s, with);
             }
-            self.keys.key(time, s.code, 1);
-            self.keys.key(time, s.code, 0);
-            if other {
-                self.keys.modifiers(0, 0, 0, 0);
+            if matches!(t, Typed::Char(c, _) if emoji::needs_colour(c)) {
+                self.stroke_of(emoji::COLOUR);
             }
         }
         let _ = self.conn.flush();
@@ -226,6 +278,38 @@ impl App {
             && p.sent == 0.0
         {
             p.sent = clock();
+        }
+    }
+
+    fn stroke_of(&self, c: char) {
+        if let Some(s) = keymap::stroke(c) {
+            self.stroke(s, 0);
+        }
+    }
+
+    fn stroke(&self, s: Stroke, with: u32) {
+        // Ctrl+С on the Russian page is the Ctrl+C that apps know: the same key, in Latin.
+        let group = if with & (keymap::CTRL | keymap::ALT | keymap::SUPER) != 0 { 0 } else { s.group };
+        let with = with | if s.shift { keymap::SHIFT } else { 0 };
+        let time = (clock() * 1000.0) as u64 as u32;
+        let other = with != 0 || group != 0;
+        if other {
+            self.keys.modifiers(with, 0, 0, group);
+        }
+        self.keys.key(time, s.code, 1);
+        self.keys.key(time, s.code, 0);
+        if other {
+            self.keys.modifiers(0, 0, 0, 0);
+        }
+    }
+
+    /// Dictation is another program's work; this only starts it, and nothing waits for it.
+    fn dictate(&self) {
+        let run = std::process::Command::new("sh").arg("-c").arg(&self.config.dictation).stdin(Stdio::null()).spawn();
+        match run {
+            // Someone has to ask how it ended, or it stays in the list of processes.
+            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+            Err(e) => eprintln!("dictation: {e}"),
         }
     }
 
@@ -244,7 +328,7 @@ impl App {
             self.fitted = (w, h, self.scale);
             self.screen.resize(w, h);
             self.look.forget();
-            self.board.fit((w, h), self.scale as f32, shape(self.size.0).1);
+            self.board.fit((w, h), self.scale as f32, shape(self.size.0));
             self.look.warm(&mut self.board, (w, h))?;
         }
         let moving = self.away.moving();
@@ -313,10 +397,18 @@ impl App {
         Ok(())
     }
 
+    /// The letters only depend on the scale, so they can be there before the keys are.
+    fn warm(&mut self) -> Result<(), String> {
+        let (k, w) = (self.scale, 414);
+        let size = ((w as f64 * k) as i32, (height(w) as f64 * k) as i32);
+        self.board.fit(size, k as f32, shape(w));
+        self.look.warm(&mut self.board, size)
+    }
+
     /// Milliseconds until something has to happen by itself.
     fn sleep(&self, now: f64) -> i32 {
         let stuck = (self.away.moving()).then_some(self.waiting).flatten().map(|t| t + 0.26);
-        let next = self.board.next().into_iter().chain(stuck).min_by(f64::total_cmp);
+        let next = self.board.next().into_iter().chain(self.policy.next()).chain(stuck).min_by(f64::total_cmp);
         next.map_or(-1, |t| ((t - now) * 1000.0).ceil().max(0.0) as i32)
     }
 }
@@ -525,7 +617,23 @@ fn idle(r: Result<(), WaylandError>) -> Result<(), String> {
     }
 }
 
-fn run(socket: UnixDatagram, shown: bool) -> Result<(), String> {
+/// Says when another theme of the system is put in place.
+fn watch() -> std::io::Result<std::fs::File> {
+    // SAFETY: a new descriptor, which nobody else has.
+    let file = unsafe {
+        let fd = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        std::fs::File::from_raw_fd(fd)
+    };
+    let path = std::ffi::CString::new(config::themes().into_os_string().into_vec())?;
+    // SAFETY: reads a string that ends with a zero. Where there is no Omarchy, this fails and nothing ever comes.
+    unsafe { libc::inotify_add_watch(file.as_raw_fd(), path.as_ptr(), libc::IN_MOVED_TO | libc::IN_CREATE) };
+    Ok(file)
+}
+
+fn run(socket: UnixDatagram, shown: bool, place: Option<Place>) -> Result<(), String> {
     let text = |e: &dyn std::fmt::Display| e.to_string();
     let conn = Connection::connect_to_env().map_err(|e| text(&e))?;
     let (globals, mut queue) = registry_queue_init::<App>(&conn).map_err(|e| text(&e))?;
@@ -550,6 +658,9 @@ fn run(socket: UnixDatagram, shown: bool) -> Result<(), String> {
         f.get_fractional_scale(&surface, &qh, ());
     }
     let shm: wl_shm::WlShm = need(&globals, &qh, 1)?;
+    let config = Config::read();
+    let mut board = Board::default();
+    board.choose(&config.languages);
     let mut app = App {
         shell,
         keys,
@@ -563,8 +674,11 @@ fn run(socket: UnixDatagram, shown: bool) -> Result<(), String> {
         screen: Screen::new(shm),
         owed: false,
         buzz: Buzz::default(),
-        look: Look::new(),
-        board: Board::default(),
+        look: Look::new(config.colors()),
+        config,
+        place,
+        policy: Policy::default(),
+        board,
         away: Spring::new(1.0, 22.0, 0.002),
         sunk: 0,
         stepped: 0.0,
@@ -582,12 +696,9 @@ fn run(socket: UnixDatagram, shown: bool) -> Result<(), String> {
     };
     // The outputs say their scale.
     queue.roundtrip(&mut app).map_err(|e| text(&e))?;
-    // The letters only depend on the scale, so they can be there before the keys are.
-    let (k, w) = (app.scale, 414);
-    let size = ((w as f64 * k) as i32, (height(w) as f64 * k) as i32);
-    app.board.fit(size, k as f32, shape(w).1);
-    app.look.warm(&mut app.board, size)?;
+    app.warm()?;
     app.buzz.look();
+    let mut themes = watch().map_err(|e| text(&e))?;
     if shown {
         app.show();
     }
@@ -596,23 +707,44 @@ fn run(socket: UnixDatagram, shown: bool) -> Result<(), String> {
         let now = clock();
         app.board.tick(now, &mut app.typed);
         app.send();
+        let d = app.policy.tick(app.up(), now);
+        app.follow(d);
+        // The session may set its scale only after this has started.
+        if app.role.is_none() && app.board.k != app.scale as f32 {
+            app.warm()?;
+        }
         app.draw(now)?;
         idle(conn.flush())?;
         let Some(read) = queue.prepare_read() else {
             continue;
         };
         let on = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        let mut both = [on(read.connection_fd().as_raw_fd()), on(socket.as_raw_fd())];
-        // SAFETY: a list of two.
-        unsafe { libc::poll(both.as_mut_ptr(), 2, app.sleep(clock())) };
-        if both[0].revents != 0 {
+        let (words, files) = app.place.as_ref().map_or((-1, -1), |p| (p.socket.as_raw_fd(), p.fd()));
+        // The kernel leaves out what is -1.
+        let fds = [read.connection_fd().as_raw_fd(), socket.as_raw_fd(), themes.as_raw_fd(), words, files];
+        let mut all = fds.map(on);
+        // SAFETY: a list of five.
+        unsafe { libc::poll(all.as_mut_ptr(), 5, app.sleep(clock())) };
+        if all[0].revents != 0 {
             idle(read.read().map(|_| ()))?;
         } else {
             drop(read);
         }
-        let mut word = [0; 16];
+        if all[2].revents != 0 {
+            while themes.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {}
+            app.choose();
+        }
+        let mut word = [0; 80];
         while let Ok(n) = socket.recv(&mut word) {
             app.command(&String::from_utf8_lossy(&word[..n]));
+        }
+        while let Some(Ok(n)) = app.place.as_ref().map(|p| p.socket.recv(&mut word)) {
+            app.person(String::from_utf8_lossy(&word[..n]).trim());
+        }
+        if all[4].revents != 0
+            && let Some(p) = &mut app.place
+        {
+            p.check().unwrap_or_else(|e| eprintln!("the desktop's own keyboard: {e}"));
         }
     }
     Ok(())
@@ -624,18 +756,37 @@ fn main() {
     let path = dir.join("pkeys.sock");
     let tell = |what: &str| UnixDatagram::unbound().and_then(|s| s.send_to(what.as_bytes(), &path)).is_ok();
     let done = match word.as_str() {
-        "" | "--hidden" => {
+        "" | "--hidden" | "--desktop" => {
             if tell(if word.is_empty() { "show" } else { "" }) {
                 return; // it runs already
             }
             let _ = std::fs::remove_file(&path);
             let socket = UnixDatagram::bind(&path).and_then(|s| s.set_nonblocking(true).map(|_| s));
-            let r = socket.map_err(|e| format!("{}: {e}", path.display())).and_then(|s| run(s, word.is_empty()));
+            let r = socket.map_err(|e| format!("{}: {e}", path.display())).and_then(|s| {
+                let place = (word == "--desktop").then(|| Place::take(&dir)).transpose();
+                run(s, word.is_empty(), place.map_err(|e| format!("the desktop's own keyboard: {e}"))?)
+            });
             let _ = std::fs::remove_file(&path);
             r
         }
         "show" | "hide" | "toggle" | "quit" => tell(&word).then_some(()).ok_or("it isn't running".into()),
-        _ => Err("usage: pkeys [--hidden|show|hide|toggle|quit]".into()),
+        // What labwc tells its listener. That one has to be there before the screen is, so it is a program of its own.
+        "listen" => {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                tell(&format!("fact {line}"));
+            }
+            Ok(())
+        }
+        "theme" => match std::env::args().nth(2) {
+            Some(theme) => config::choose(&theme).map(|_| {
+                tell("reload");
+            }),
+            None => {
+                println!("{} (of {})", Config::read().theme, config::THEMES.join(", "));
+                Ok(())
+            }
+        },
+        _ => Err("usage: pkeys [--hidden|--desktop|listen|show|hide|toggle|theme [NAME]|quit]".into()),
     };
     if let Err(e) = done {
         eprintln!("pkeys: {e}");

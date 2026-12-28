@@ -2,7 +2,7 @@
 //! The keys: where they are, and what fingers do to them. From `src/launcher/keys.rs` of pShell, with a Russian
 //! layout. It knows nothing of the screen or of who gets what is typed.
 
-use crate::keymap;
+use crate::{emoji, keymap};
 use pshell_kit::draw::surface::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,10 +15,17 @@ pub enum Key {
     Hide,
     /// To the next language.
     Globe,
+    /// Starts dictation.
+    Mic,
+    Emoji,
+    /// Another kind of emoji.
+    Kind(usize),
     Esc,
     Tab,
     Ctrl,
     Alt,
+    /// With the next key, or alone when it is pressed twice.
+    Super,
     Left,
     Down,
     Up,
@@ -53,6 +60,7 @@ pub enum Typed {
     /// Another key by its code, and what is held with it.
     Key(u32, u32),
     Hide,
+    Dictate,
 }
 
 /// Shift, Ctrl or Alt: pressed once it is for one key, twice until it is pressed again.
@@ -93,18 +101,41 @@ const HOLD: f64 = 0.4;
 const AGAIN: f64 = 0.05;
 
 pub struct Language {
+    /// Its name in the settings.
+    pub code: &'static str,
+    /// What the space bar says.
     pub name: &'static str,
-    rows: [&'static str; 3],
+    /// What the key back to the letters says.
+    pub abc: &'static str,
+    /// The letters, and two pages with all else.
+    pages: [[&'static str; 3]; 3],
 }
-pub const LANGUAGES: [Language; 2] = [
-    Language { name: "English", rows: ["qwertyuiop", "asdfghjkl", "zxcvbnm"] },
+pub const LANGUAGES: &[Language] = &[
     Language {
-        name: "Русский", rows: ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"]
+        code: "en",
+        name: "EN",
+        abc: "ABC",
+        pages: [
+            ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
+            ["1234567890", "-/:;()$&@\"", ".,?!'"],
+            ["[]{}#%^*+=", "_\\|~<>€£¥•", ".,?!'"],
+        ],
+    },
+    Language {
+        code: "ru",
+        name: "РУ",
+        abc: "АБВ",
+        pages: [
+            ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"],
+            ["1234567890", "-/:;()₽&@\"", ".,?!'"],
+            ["[]{}#%^*+=", "_\\|~<>$€£•", ".,?!'"],
+        ],
     },
 ];
-const PAGES: [[&str; 3]; 2] = [["1234567890", "@#$%&-+()", "*\"':;!?"], ["~`|<>[]{}^", "€£¥°§_=/\\", "«»—¡…№•"]];
+/// The page with the first kind of emoji; the others come after it.
+pub const EMOJI: usize = 3;
 
-/// The letters behind a letter that is held.
+/// What is behind a key that is held.
 fn others(c: char) -> &'static str {
     match c {
         'e' => "éèêëē",
@@ -122,6 +153,19 @@ fn others(c: char) -> &'static str {
         'n' => "ñń",
         'е' => "ё",
         'ь' => "ъ",
+        '\'' => "`’‘",
+        '"' => "«»„“”",
+        '-' => "–—",
+        '.' => "…",
+        '?' => "¿",
+        '!' => "¡",
+        '&' => "§",
+        '0' => "°",
+        '%' => "‰",
+        '=' => "≠≈",
+        '#' => "№",
+        '$' => "₽€£¥",
+        '₽' => "$€£¥",
         _ => "",
     }
 }
@@ -149,9 +193,12 @@ struct Finger {
 pub struct Board {
     pub keys: Vec<(Rect, Key)>,
     pub language: usize,
+    /// Those the globe goes through; none means all there are.
+    chosen: Vec<usize>,
     pub shift: Latch,
     pub ctrl: Latch,
     pub alt: Latch,
+    pub logo: Latch,
     pub page: usize,
     down: Vec<Finger>,
     held: Option<(i32, usize, f64)>,
@@ -163,24 +210,66 @@ pub struct Board {
     /// The height of the row of Esc, Ctrl and the arrows, above the others.
     extra: i32,
     side: i32,
+    /// The height of the row below the space bar; without one its keys are beside the space bar.
+    strip: i32,
     /// It looks different from when this was last taken away.
     pub changed: bool,
 }
+
+/// Sizes in dp.
+#[derive(Clone, Copy)]
+pub struct Shape {
+    pub row: f32,
+    /// The row above the letters.
+    pub extra: f32,
+    /// What stays free at the left and the right.
+    pub side: f32,
+    /// The row with the globe and the microphone, below all others; none when it is 0.
+    pub strip: f32,
+    /// What stays free below.
+    pub foot: f32,
+}
+
+impl Shape {
+    pub fn height(&self) -> i32 {
+        (TOP + self.extra + 4.0 * self.row + self.strip + self.foot) as i32
+    }
+}
+/// Free above the first row.
+const TOP: f32 = 6.0;
+/// How far below the space bar a finger is still on its row: thumbs land low.
+const LOW: f32 = 12.0;
+/// How wide the first key of that row is, in tenths of all of it.
+const FIRST: f32 = 1.25;
 
 impl Board {
     fn px(&self, v: f32) -> i32 {
         (v * self.k).round() as i32
     }
 
-    /// `extra` is the height of the row above the letters, `side` what stays free at the left and the right, `foot`
-    /// below the last row.
-    pub fn fit(&mut self, size: (i32, i32), k: f32, (extra, side, foot): (f32, f32, f32)) {
+    pub fn fit(&mut self, size: (i32, i32), k: f32, s: Shape) {
         (self.size, self.k) = (size, k);
-        self.side = self.px(side);
-        self.extra = self.px(extra);
-        self.row = (size.1 - self.px(6.0) - self.extra - self.px(foot)) / 4;
+        self.side = self.px(s.side);
+        self.extra = self.px(s.extra);
+        self.strip = self.px(s.strip);
+        self.row = (size.1 - self.px(TOP) - self.extra - self.strip - self.px(s.foot)) / 4;
         self.let_all_go();
         self.lay();
+    }
+
+    fn languages(&self) -> Vec<usize> {
+        if self.chosen.is_empty() { (0..LANGUAGES.len()).collect() } else { self.chosen.clone() }
+    }
+
+    /// Only these languages, by their codes, starting with the first. True when they are others than before.
+    pub fn choose(&mut self, codes: &[String]) -> bool {
+        let new: Vec<usize> = codes.iter().filter_map(|c| LANGUAGES.iter().position(|l| l.code == c)).collect();
+        let other = new != self.chosen;
+        if other {
+            self.chosen = new;
+            (self.language, self.page) = (self.languages()[0], 0);
+        }
+        other
     }
 
     /// Forgets the fingers: it goes away, or the keys move below them.
@@ -188,61 +277,87 @@ impl Board {
         self.down.clear();
         self.held = None;
         self.alts = None;
-        (self.ctrl, self.alt) = Default::default();
+        (self.ctrl, self.alt, self.logo) = Default::default();
         self.changed = true;
     }
 
-    fn letters(&self) -> [&'static str; 3] {
-        match self.page {
-            0 => LANGUAGES[self.language].rows,
-            n => PAGES[n - 1],
-        }
-    }
-
     fn lay(&mut self) {
-        let (side, row, extra, top) = (self.side, self.row, self.extra, self.px(6.0));
+        let (side, row, extra, strip, top) = (self.side, self.row, self.extra, self.strip, self.px(TOP));
         let wide = (self.size.0 - 2 * side) as f32;
+        let globe = self.languages().len() > 1;
         let mut keys = vec![];
-        // `of` is how many letters fill a row.
+        // `of` is how many letters fill a row. Line -1 is above the letters, 4 below the space bar.
         let mut put = |line: i32, at: &mut f32, w: f32, of: f32, k: Key| {
             let x = side + (*at * wide / of) as i32;
             *at += w;
             let end = side + (*at * wide / of) as i32;
-            let (y, h) = if line < 0 { (top, extra) } else { (top + extra + line * row, row) };
+            let y = if line < 0 { top } else { top + extra + line * row };
+            let h = [extra, row, strip][(line >= 0) as usize + (line > 3) as usize];
             keys.push((Rect::new(x, y, end - x, h), k));
         };
         let mut at = 0.0;
         for k in [Key::Esc, Key::Tab, Key::Ctrl, Key::Alt, Key::Left, Key::Down, Key::Up, Key::Right] {
             put(-1, &mut at, 1.0, 8.0, k);
         }
-        let rows = self.letters();
-        let of = rows.map(|l| l.chars().count()).into_iter().max().unwrap_or(10) as f32;
-        for (i, l) in rows.iter().enumerate() {
-            // The longest rows fill the width; shorter ones sit in the middle, the last between Shift and Back.
-            let n = l.chars().count() as f32;
-            let mut at = (of - n) / 2.0;
-            let edge = if n + 3.0 <= of { 1.5 } else { (of - n) / 2.0 };
-            if i == 2 {
-                put(2, &mut 0.0, edge, of, Key::Shift);
+        if self.page >= EMOJI {
+            for (i, c) in emoji::KINDS[self.page - EMOJI].chars().enumerate() {
+                let mut at = (i % emoji::WIDE) as f32;
+                put((i / emoji::WIDE) as i32, &mut at, 1.0, emoji::WIDE as f32, Key::Char(c));
             }
-            for c in l.chars() {
-                put(i as i32, &mut at, 1.0, of, Key::Char(c));
+            let mut at = 0.0;
+            put(3, &mut at, FIRST, 10.0, Key::Symbols);
+            let each = 7.5 / emoji::KINDS.len() as f32;
+            for i in 0..emoji::KINDS.len() {
+                put(3, &mut at, each, 10.0, Key::Kind(i));
             }
-            if i == 2 {
-                put(2, &mut (of - edge), edge, of, Key::Back);
+            put(3, &mut at, 1.25, 10.0, Key::Back);
+        } else {
+            let rows = LANGUAGES[self.language].pages[self.page];
+            let of = rows.map(|l| l.chars().count()).into_iter().max().unwrap_or(10) as f32;
+            for (i, l) in rows.iter().enumerate() {
+                // The longest rows fill the width; shorter ones sit in the middle, the last between Shift and Back.
+                let n = l.chars().count() as f32;
+                let roomy = i == 2 && n + 3.0 <= of;
+                let (mut at, w, edge) =
+                    if roomy { (1.5, (of - 3.0) / n, 1.3) } else { ((of - n) / 2.0, 1.0, (of - n) / 2.0) };
+                if i == 2 {
+                    put(2, &mut 0.0, edge, of, Key::Shift);
+                }
+                for c in l.chars() {
+                    put(i as i32, &mut at, w, of, Key::Char(c));
+                }
+                if i == 2 {
+                    put(2, &mut (of - edge), edge, of, Key::Back);
+                }
+            }
+            let space = Key::Char(' ');
+            let below = [(FIRST, Key::Symbols), (1.25, Key::Emoji), (5.0, space), (2.5, Key::Enter)];
+            let beside = [
+                (1.0, Key::Symbols),
+                (1.0, Key::Emoji),
+                (0.9, Key::Globe),
+                (0.9, Key::Super),
+                (2.9, space),
+                (0.9, Key::Hide),
+                (0.9, Key::Mic),
+                (1.5, Key::Enter),
+            ];
+            let mut at = 0.0;
+            for &(w, k) in if strip > 0 { &below[..] } else { &beside[..] } {
+                // Without a globe the space bar has its room.
+                match k {
+                    Key::Globe if !globe => continue,
+                    Key::Char(' ') if strip == 0 && !globe => put(3, &mut at, w + 0.9, 10.0, k),
+                    _ => put(3, &mut at, w, 10.0, k),
+                }
             }
         }
-        let mut at = 0.0;
-        for (w, k) in [
-            (1.5, Key::Symbols),
-            (1.0, Key::Hide),
-            (1.0, Key::Globe),
-            (1.0, Key::Char(',')),
-            (3.0, Key::Char(' ')),
-            (1.0, Key::Char('.')),
-            (1.5, Key::Enter),
-        ] {
-            put(3, &mut at, w, 10.0, k);
+        if strip > 0 {
+            let four = [(1.25, Key::Globe), (3.25, Key::Super), (5.25, Key::Hide), (7.25, Key::Mic)];
+            let three = [(1.75, Key::Super), (4.25, Key::Hide), (6.75, Key::Mic)];
+            for &(mut at, k) in if globe { &four[..] } else { &three[..] } {
+                put(4, &mut at, 1.5, 10.0, k);
+            }
         }
         self.keys = keys;
         self.changed = true;
@@ -258,26 +373,9 @@ impl Board {
         }
     }
 
-    /// The number a letter of the top row has behind it.
-    fn number(&self, c: char) -> Option<char> {
-        let at = (self.page == 0).then(|| self.letters()[0].chars().position(|l| l == c))??;
-        "1234567890".chars().nth(at)
-    }
-
-    /// What the corner of a key promises: its number, or the Russian letter that has no key of its own.
-    pub fn hint(&self, c: char) -> Option<char> {
-        if self.language == 1 { self.behind(Key::Char(c)).first().copied() } else { self.number(c) }
-    }
-
     /// What is behind a key; the first is what holding it alone gives.
-    pub fn behind(&self, k: Key) -> Vec<char> {
-        let Key::Char(c) = k else { return vec![] };
-        if self.page != 0 {
-            return vec![];
-        }
-        let (n, l) = (self.number(c), others(c).chars());
-        // A Russian letter behind another is needed far more often than the number.
-        if self.language == 1 { l.chain(n).collect() } else { n.into_iter().chain(l).collect() }
+    pub fn behind(&self, k: Key) -> std::str::Chars<'static> {
+        if let Key::Char(c) = k { others(c).chars() } else { "".chars() }
     }
 
     /// A finger is on a key.
@@ -294,7 +392,12 @@ impl Board {
             Touch::Down => {
                 // Between the edge and the first key is still that key.
                 let x = x.clamp(self.side as f32, (self.size.0 - self.side - 1) as f32);
-                let y = y.max(self.px(6.0) as f32);
+                let y = y.max(self.px(TOP) as f32);
+                // The globe isn't what was meant close below the space bar, nor anywhere below the key for signs.
+                let strip = (self.px(TOP) + self.extra + 4 * self.row) as f32;
+                let first = self.side as f32 + (self.size.0 - 2 * self.side) as f32 * FIRST / 10.0;
+                let low = y >= strip && y < strip + self.strip as f32 && (y < strip + LOW * self.k || x < first);
+                let y = if low { strip - 1.0 } else { y };
                 // Shorter rows leave room at their ends: the nearest key of the row.
                 let near = |r: &Rect| (r.x as f32 - x).max(x - (r.x + r.w - 1) as f32).max(0.0);
                 let row = |r: &Rect| y >= r.y as f32 && y < (r.y + r.h) as f32;
@@ -316,8 +419,11 @@ impl Board {
                     }
                 }
                 // What has nothing behind it needn't wait for the finger to leave.
-                let hold = !self.behind(key).is_empty();
-                let done = matches!(key, Key::Esc | Key::Tab) || key.repeats() || matches!(key, Key::Char(_)) && !hold;
+                let hold = self.behind(key).next().is_some();
+                let turns = key == Key::Char(' ') && self.page > 0;
+                let done = matches!(key, Key::Esc | Key::Tab)
+                    || key.repeats()
+                    || matches!(key, Key::Char(_)) && !hold && !turns;
                 let again = if key.repeats() { now + HOLD } else { f64::MAX };
                 self.down.push(Finger { id, key: i, done, again, what: None });
                 self.held = hold.then_some((id, i, now + HOLD));
@@ -371,7 +477,8 @@ impl Board {
     fn with(&mut self) -> u32 {
         self.changed = true;
         let ctrl = if self.ctrl.take() { keymap::CTRL } else { 0 };
-        ctrl | if self.alt.take() { keymap::ALT } else { 0 }
+        let logo = if self.logo.take() { keymap::SUPER } else { 0 };
+        ctrl | logo | if self.alt.take() { keymap::ALT } else { 0 }
     }
 
     /// True when the keys are others afterwards.
@@ -379,16 +486,34 @@ impl Board {
         let Some(&(_, key)) = self.keys.get(i) else {
             return false;
         };
+        let was = (self.page, self.language);
         match key {
-            Key::Char(c) => self.write(c, out),
+            Key::Char(c) => {
+                self.write(c, out);
+                // After a sign and a space come letters again.
+                if c == ' ' {
+                    self.page = 0;
+                }
+            }
             Key::Hide => out.push(Typed::Hide),
+            Key::Mic => out.push(Typed::Dictate),
             Key::Shift if self.page > 0 => self.page = 3 - self.page,
             Key::Shift => self.shift.press(now),
             Key::Ctrl => self.ctrl.press(now),
             Key::Alt => self.alt.press(now),
+            // It never stays on: with some letters it closes windows.
+            Key::Super if self.logo.on > 0 => {
+                self.logo.on = 0;
+                out.push(Typed::Key(keymap::META, 0));
+            }
+            Key::Super => self.logo.on = 1,
             Key::Symbols => self.page = (self.page == 0) as usize,
+            Key::Emoji => self.page = EMOJI,
+            Key::Kind(i) => self.page = EMOJI + i,
             Key::Globe => {
-                self.language = (self.language + 1) % LANGUAGES.len();
+                let all = self.languages();
+                let at = all.iter().position(|l| *l == self.language).unwrap_or(0);
+                self.language = all[(at + 1) % all.len()];
                 self.page = 0;
             }
             _ => {
@@ -399,18 +524,18 @@ impl Board {
                 out.extend(key.code().map(|c| Typed::Key(c, with)));
             }
         }
-        let other = matches!(key, Key::Symbols | Key::Globe) || key == Key::Shift && self.page > 0;
+        let other = was != (self.page, self.language);
         if other {
             self.lay();
         }
         other
     }
 
-    /// Shows every state of the keys to `see`, and is then as it was.
+    /// Shows every state of the keys but emoji to `see`, and is then as it was.
     pub fn each(&mut self, mut see: impl FnMut(&Board)) {
         let was = (self.language, self.page, self.shift);
-        for language in 0..LANGUAGES.len() {
-            for page in 0..=PAGES.len() {
+        for language in self.languages() {
+            for page in 0..EMOJI {
                 for on in 0..if page == 0 { 3 } else { 1 } {
                     (self.language, self.page, self.shift.on) = (language, page, on);
                     self.lay();
@@ -439,11 +564,12 @@ impl Board {
         }
     }
 
-    /// The letters behind a held one, in a strip over the row next to it.
+    /// The letters behind a held one, in a strip above it.
     fn open_alts(&mut self, i: usize) {
         let (r, key) = self.keys[i];
-        let list = self.behind(key);
-        let y = if r.y >= self.row { r.y - self.row } else { r.y + self.row };
+        let list: Vec<char> = self.behind(key).collect();
+        // Over the first row there is less room, but below it would be under the thumb.
+        let y = (r.y - self.row).max(0);
         let n = list.len() as i32;
         let w = r.w.max(self.px(38.0));
         let edge = self.side.max(self.px(4.0));
@@ -460,11 +586,13 @@ impl Board {
 mod tests {
     use super::*;
 
+    const PORTRAIT: Shape = Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 };
+
     struct Hand(Board, Vec<Typed>, f64);
     impl Hand {
         fn new() -> Hand {
             let mut b = Board::default();
-            b.fit((828, 580), 2.0, (38.0, 4.0, 20.0));
+            b.fit((828, 632), 2.0, PORTRAIT);
             Hand(b, vec![], 10.0)
         }
         fn at(&self, k: Key) -> (f32, f32) {
@@ -486,6 +614,7 @@ mod tests {
                 Typed::Char(c, 0) => c,
                 Typed::Key(keymap::BACK, 0) => '<',
                 Typed::Hide => '_',
+                Typed::Dictate => '~',
                 _ => panic!("{t:?}"),
             };
             self.1.drain(..).map(c).collect()
@@ -501,13 +630,13 @@ mod tests {
             for &(r, k) in &b.keys {
                 assert!(r.x >= 0 && r.x + r.w <= 828 && r.w > 60, "{k:?} {r:?}");
                 let Key::Char(c) = k else { continue };
-                for c in b.behind(k).into_iter().chain([c]) {
+                for c in b.behind(k).chain([c]) {
                     let c = b.cased(c);
                     assert!(crate::keymap::stroke(c).is_some(), "{c}");
                 }
             }
         });
-        assert_eq!(seen, 10);
+        assert_eq!(seen, 5 * LANGUAGES.len());
     }
 
     #[test]
@@ -553,7 +682,7 @@ mod tests {
     fn holding_gives_the_letter_behind() {
         let mut h = Hand::new();
         h.tap(Key::Globe);
-        for (k, want) in [('е', "ё"), ('ь', "ъ"), ('й', "1")] {
+        for (k, want) in [('е', "ё"), ('ь', "ъ")] {
             h.go(Touch::Down, 0, Key::Char(k));
             h.2 += 0.5;
             assert!(h.0.next().unwrap() <= h.2);
@@ -561,6 +690,70 @@ mod tests {
             h.go(Touch::Up, 0, Key::Char(k));
             assert_eq!(h.text(), want);
         }
+    }
+
+    #[test]
+    fn signs_and_a_space_and_letters_again() {
+        let mut h = Hand::new();
+        for k in [Key::Symbols, Key::Char(','), Key::Char(' '), Key::Char('a'), Key::Symbols, Key::Shift] {
+            h.tap(k);
+        }
+        for k in [Key::Char('€'), Key::Symbols, Key::Char(' '), Key::Emoji, Key::Kind(3), Key::Char('❤'), Key::Back]
+        {
+            h.tap(k);
+        }
+        for k in [Key::Symbols, Key::Char('b'), Key::Mic] {
+            h.tap(k);
+        }
+        assert_eq!(h.text(), ", a€ ❤<b~");
+        let (_, y) = h.at(Key::Globe);
+        // Low on the space bar is the space bar, and all below the key for signs is that key.
+        let below = h.at(Key::Char(' ')).1 + 54.0 + 20.0;
+        for (x, k) in [(414.0, Key::Char(' ')), (60.0, Key::Symbols)] {
+            h.0.touch(Touch::Down, 0, x, below, h.2, &mut h.1);
+            assert!(h.0.pressed(h.0.keys.iter().position(|a| a.1 == k).unwrap()), "{k:?}");
+            h.0.let_all_go();
+        }
+        h.0.touch(Touch::Down, 0, 70.0, y, h.2, &mut h.1);
+        assert!(h.0.pressed(h.0.keys.iter().position(|a| a.1 == Key::Symbols).unwrap()));
+        h.0.let_all_go();
+        h.1.clear();
+        // On its side all of them are in one row.
+        h.0.fit((1792, 420), 2.0, Shape { strip: 0.0, side: 44.0, ..PORTRAIT });
+        assert_eq!(h.at(Key::Globe).1, h.at(Key::Char(' ')).1);
+    }
+
+    #[test]
+    fn only_the_chosen_languages() {
+        let mut h = Hand::new();
+        let codes = |c: &str| c.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(h.0.choose(&codes("ru xx en")) && !h.0.choose(&codes("ru en")));
+        h.0.lay();
+        h.tap(Key::Char('я'));
+        h.tap(Key::Globe);
+        h.tap(Key::Char('z'));
+        h.tap(Key::Globe);
+        h.tap(Key::Char('я'));
+        assert!(h.0.choose(&codes("en")));
+        h.0.lay();
+        h.tap(Key::Char('z'));
+        assert_eq!(h.text(), "яzяz");
+        for strip in [46.0, 0.0] {
+            h.0.fit((828, 632), 2.0, Shape { strip, ..PORTRAIT });
+            assert!(h.0.keys.iter().all(|k| k.1 != Key::Globe && k.0.x + k.0.w <= 828));
+        }
+        assert!(h.0.choose(&codes("xx")), "none that exists is all of them");
+        assert_eq!(h.0.languages().len(), LANGUAGES.len());
+    }
+
+    #[test]
+    fn super_with_a_key_and_alone() {
+        let mut h = Hand::new();
+        for k in [Key::Super, Key::Char('d'), Key::Super, Key::Super, Key::Char('d')] {
+            h.tap(k);
+        }
+        let want = [Typed::Char('d', keymap::SUPER), Typed::Key(keymap::META, 0), Typed::Char('d', 0)];
+        assert_eq!(h.1, want);
     }
 
     #[test]

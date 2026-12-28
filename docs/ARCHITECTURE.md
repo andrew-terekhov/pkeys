@@ -1,0 +1,114 @@
+# How pkeys works
+
+One process, one thread, one loop in `src/main.rs`. It waits for the compositor, for its own socket and for a few
+files, and does nothing in between: no timer runs while no key is held and nothing moves.
+
+    finger ──> main ──> board ──> main ──> keymap ──> virtual keyboard ──> the app
+                          │
+                          └──> look ──> screen ──> the compositor
+
+What was typed is sent before anything is drawn, so drawing never delays a letter.
+
+| File | What it does |
+|---|---|
+| `main.rs` | Wayland, the loop, the slide in and out, the commands |
+| `board.rs` | Which keys there are and where, and what fingers do to them. Knows nothing of the screen |
+| `keymap.rs` | Which key of a real keyboard writes a character; the xkb keymap |
+| `emoji.rs` | The emoji, by kind |
+| `look.rs` | Draws the keys that look different from before |
+| `screen.rs` | The buffers shared with the compositor |
+| `config.rs` | The settings, the themes, the colours of Omarchy |
+| `buzz.rs` | Vibration, by feedbackd |
+| `policy.rs` | When the keyboard opens and closes by itself |
+| `place.rs` | Taking the place of the stock keyboard |
+
+## Fingers
+
+`Board::touch` gets each touch and gives back what was typed. A key acts at one of two moments:
+
+- **When the finger goes down**: letters with nothing behind them, esc, tab, Back and the arrows. The last two
+  repeat while held.
+- **When it goes up**: letters with something behind them, since holding for 0.4 s opens the strip above, and keys
+  that change the keyboard: Shift, ctrl, alt, Super, the globe, `123`, Enter. A second finger going down also makes
+  them act, so two thumbs keep their order.
+
+Thumbs land low. All of the bottom strip below `123` therefore belongs to `123`, and its first 12 dp belong to the
+row of the space bar.
+
+Shift, ctrl and alt are for one key, or stay on when pressed twice quickly. Super never stays on, because with some
+letters it closes windows; pressed twice it is Super alone.
+
+## Typing
+
+Text goes through `zwp_virtual_keyboard_v1` with a keymap of our own, as from a real keyboard, so it works in every
+app, in terminals and in XWayland. The keymap has four layouts, which is all that xkb allows:
+
+| Layout | What it has |
+|---|---|
+| 1 | American. Spare keys hold what no layout has: é, €, №, « |
+| 2 | Russian, on the keys where it really is |
+| 3, 4 | Emoji |
+
+With ctrl, alt or Super a key is always sent in layout 1, so ctrl with С on the Russian page is the ctrl+C that apps
+know. An emoji must be one character. The red heart gets `U+FE0F` after it to be in colour.
+
+## Drawing
+
+The processor draws, with no graphics driver loaded: that costs a millisecond and saves about 44 MB (see
+[MEASUREMENTS.md](MEASUREMENTS.md)). `look.rs` compares each key with what the picture has and draws only those that
+changed; the compositor is told of only those parts. A test checks that the parts add up to the same picture as
+drawing everything.
+
+Letters are drawn once at the start and kept as masks, and the fonts are let go. Emoji are drawn when their page
+opens, and they and the fonts are freed when it closes. While the keyboard is hidden its buffers are freed too.
+
+The slide is a margin of the layer that the compositor moves; the picture stays the same.
+
+## Opening by itself
+
+This needs the labwc of Orchard, which tells a listener what happens, one line each: `field on 1`, `press`,
+`release 60 1`. `pkeys listen` is that listener. It only passes the lines on to the running pkeys, because labwc
+starts it before there is a screen to connect to, and because pkeys can then be replaced without touching labwc.
+
+The rules, in `policy.rs`:
+
+- It opens when a field gets the focus within 0.6 s of a touch, or is tapped while it has it. An app that focuses its
+  own field opens nothing.
+- Put away, it stays away until the field is tapped.
+- A window that comes back has the keyboard as it was left.
+- Typing on a real keyboard puts it away.
+
+Text input version 1 can't tell a tap on the field from one beside it. Most apps drop the focus on a tap beside it, so
+pkeys waits 0.2 s and opens only if the field still has it.
+
+## In place of the stock keyboard
+
+The desktop's tile, its panels and its theme switcher all run `omarchy-keyboard`, which belongs to the system.
+`pkeys --desktop` changes nothing of it and takes the place of the program behind it:
+
+- It listens on `omarchy-keyboard.sock`, where that command says what the person asked for.
+- It writes `omarchy-keyboard-visible`, which the desktop reads.
+- `omarchy-keyboard` also sends signals to the keyboard it started and checks that this is the right program. So
+  pkeys starts that very program and stops it before its first instruction. It takes 48 KB, ignores the signals, and
+  goes when pkeys goes.
+- If the desktop starts the real one anyway, pkeys sees the new process number, ends it and puts the stand-in back.
+
+The layer is called `wvkbd-pkeys`: labwc knows a keyboard by the first five letters, and then keeps it with its window
+in the overview.
+
+One thing remains: `omarchy-keyboard restart`, which runs with each new theme, waits 2 s for the stand-in to end and
+then says `Prior keyboard did not stop`. This is harmless.
+
+`phone/desktop.sh` starts pkeys again if it dies, and after five quick failures brings the stock keyboard back.
+
+## Checking
+
+    ./build.sh test          the unit tests
+    bench/run.sh [APP...]    types into foot, xterm, GTK 3, Qt 6 and Firefox in a labwc without a screen
+    bench/turn.sh            rotation, other scales, quick hiding and showing
+    bench/themes.sh          every theme, and changing it while the keyboard is up
+    bench/desktop.sh BINARY  on the phone: opening, closing and the commands of the desktop
+    bench/phone.sh BINARY    on the phone: times and memory, beside the stock keyboard
+
+The last two run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
+`pkeys-bench` (`docker build -t pkeys-bench bench`).
