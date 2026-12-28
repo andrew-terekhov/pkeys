@@ -13,7 +13,8 @@ what=$1
 case $what in
 amd64) run rust:1-slim /usr/local/cargo "cargo build --release && install -m755 /target/release/pkeys /out/pkeys-amd64" ;;
 arm64) t=aarch64-unknown-linux-gnu
-  run gputube-cross /root/.cargo "cargo zigbuild --release --target $t.2.35 && install -m755 /target/$t/release/pkeys /out/pkeys-arm64" ;;
+  # An image with Rust, this target and cargo-zigbuild.
+  run "${PKEYS_CROSS:-gputube-cross}" /root/.cargo "cargo zigbuild --release --target $t.2.35 && install -m755 /target/$t/release/pkeys /out/pkeys-arm64" ;;
 test) run rust:1-slim /usr/local/cargo "cargo test --config profile.test.opt-level=1" ;;
 fmt) run rust:1-slim /usr/local/cargo "rustup component add rustfmt 2>/dev/null; cargo fmt" ;;
 esac

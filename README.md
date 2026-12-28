@@ -44,8 +44,8 @@ Inter looks best. `PSHELL_FONTS` can name a folder with fonts that aren't instal
 
 ## Building
 
-`./build.sh amd64` or `arm64` puts the program in `out/`; it needs only Docker. For `arm64` it uses an image called
-`gputube-cross`, which is any image with Rust, the target `aarch64-unknown-linux-gnu` and `cargo-zigbuild`. With Rust
+`./build.sh amd64` or `arm64` puts the program in `out/`; it needs only Docker. For `arm64`
+name an image with Rust, the target `aarch64-unknown-linux-gnu` and `cargo-zigbuild` in `PKEYS_CROSS`. With Rust
 installed, `cargo build --release` does as well.
 
 ## More

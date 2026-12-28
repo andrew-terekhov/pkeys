@@ -40,7 +40,8 @@ The first version drew with OpenGL ES. These are from the same phone and script,
 | All keys anew | | 14 ms |
 
 Nearly all of the 53 MB were the driver and its compiler. The present look has no metal or shadows and draws a pressed
-key faster than that first version. The GPU version is in `old/`.
+key faster than that first version. The GPU version is in the first commit, in
+`old/`.
 
 ## What isn't measured
 
