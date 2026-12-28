@@ -1,0 +1,606 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! pkeys: an on-screen keyboard for wlroots desktops, taken out of pShell.
+
+mod board;
+mod gpu;
+mod keymap;
+mod look;
+
+use board::{Board, Touch, Typed};
+use gpu::Gpu;
+use keymap::Stroke;
+use look::Look;
+use pshell_kit::draw::motion::Spring;
+use std::io::Write;
+use std::os::fd::{AsFd, AsRawFd, FromRawFd};
+use std::os::unix::net::UnixDatagram;
+use std::path::PathBuf;
+use wayland_client::globals::{GlobalList, GlobalListContents, registry_queue_init};
+use wayland_client::protocol::{
+    wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_surface, wl_touch,
+};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
+use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
+};
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1};
+
+/// The mouse is a finger too, with a number that no real one has.
+const MOUSE: i32 = -1;
+/// Wider than this is a phone on its side: lower rows, and room for the notch and the round corners.
+const SIDEWAYS: i32 = 600;
+
+/// The height of a row, and of the one above the letters, what stays free beside the keys, and below them, in dp.
+fn shape(w: i32) -> (f32, (f32, f32, f32)) {
+    if w > SIDEWAYS { (42.0, (32.0, 44.0, 10.0)) } else { (56.0, (38.0, 4.0, 20.0)) }
+}
+fn height(w: i32) -> i32 {
+    let (row, (extra, _, foot)) = shape(w);
+    (4.0 * row + 6.0 + extra + foot) as i32
+}
+
+/// Seconds on the clock that the compositor's events use as well.
+fn clock() -> f64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: one time is written.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+}
+
+/// One press, for PKEYS_PROF: when it was, and when it had been answered. Never which key.
+#[derive(Clone, Copy, Default)]
+struct Press {
+    /// The compositor's own time of it, in milliseconds.
+    finger: u32,
+    came: f64,
+    sent: f64,
+    drawn: f64,
+}
+
+struct App {
+    conn: Connection,
+    qh: QueueHandle<App>,
+    surface: wl_surface::WlSurface,
+    shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
+    keys: zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    viewport: Option<wp_viewport::WpViewport>,
+    presentation: Option<wp_presentation::WpPresentation>,
+    role: Option<ZwlrLayerSurfaceV1>,
+    /// What the compositor gave, in its own units. Zero until it has.
+    size: (i32, i32),
+    scale: f64,
+    /// The compositor says itself which scale is right, so that of the outputs doesn't count.
+    told: bool,
+    /// What the keys are laid out for.
+    fitted: (i32, i32, f64),
+    gpu: Gpu,
+    look: Look,
+    board: Board,
+    /// How much of it is below the edge of the screen: 0 is up, 1 is away.
+    away: Spring,
+    stepped: f64,
+    /// When a frame was asked for that hasn't been shown yet.
+    waiting: Option<f64>,
+    /// A finger did this: it can't wait for the last frame.
+    urgent: bool,
+    touches: Vec<(i32, f32, f32)>,
+    mouse: (f32, f32),
+    typed: Vec<Typed>,
+    press: Option<Press>,
+    prof: bool,
+    over: bool,
+}
+
+impl App {
+    fn show(&mut self) {
+        self.away.go(0.0, 0.0);
+        if self.role.is_some() {
+            return;
+        }
+        let layer = zwlr_layer_shell_v1::Layer::Overlay;
+        let role = self.shell.get_layer_surface(&self.surface, None, layer, "pkeys".into(), &self.qh, ());
+        role.set_anchor(Anchor::Bottom | Anchor::Left | Anchor::Right);
+        role.set_keyboard_interactivity(KeyboardInteractivity::None);
+        self.role = Some(role);
+        self.away.jump(1.0);
+        self.away.go(0.0, 0.0);
+        self.size = (0, 0);
+        self.ask_height(1);
+    }
+
+    fn ask_height(&self, w: i32) {
+        if let Some(r) = &self.role {
+            r.set_size(0, height(w) as u32);
+            r.set_exclusive_zone(height(w));
+            self.surface.commit();
+        }
+    }
+
+    fn hide(&mut self) {
+        let Some(r) = &self.role else { return };
+        self.board.let_all_go();
+        self.touches.clear();
+        // The app gets its room back at once, not after the movement.
+        r.set_exclusive_zone(0);
+        self.away.go(1.0, 0.0);
+    }
+
+    fn gone(&mut self) {
+        self.surface.attach(None, 0, 0);
+        self.surface.commit();
+        if let Some(r) = self.role.take() {
+            r.destroy();
+        }
+        (self.waiting, self.size) = (None, (0, 0));
+        self.away.jump(1.0);
+    }
+
+    fn command(&mut self, what: &str) {
+        match what {
+            "show" => self.show(),
+            "hide" => self.hide(),
+            "toggle" if self.role.is_some() && self.away.to == 0.0 => self.hide(),
+            "toggle" => self.show(),
+            "quit" => self.over = true,
+            _ => {}
+        }
+    }
+
+    fn finger(&mut self, what: Touch, id: i32, at: Option<(f64, f64)>, time: u32) {
+        let now = clock();
+        let place = self.touches.iter().position(|t| t.0 == id);
+        let (x, y) = match (at, place) {
+            (Some((x, y)), _) => ((x * self.scale) as f32, (y * self.scale) as f32),
+            (None, Some(i)) => (self.touches[i].1, self.touches[i].2),
+            _ => return,
+        };
+        if let Some(i) = place {
+            self.touches.remove(i);
+        }
+        if what != Touch::Up {
+            self.touches.push((id, x, y));
+        }
+        if self.away.to > 0.0 {
+            return; // it is leaving
+        }
+        if what == Touch::Down && self.prof {
+            self.press = Some(Press { finger: time, came: now, ..Press::default() });
+        }
+        let y = y - self.sunk();
+        self.board.touch(what, id, x, y, now, &mut self.typed);
+        self.urgent |= self.board.changed;
+        self.send();
+    }
+
+    /// Sends what was typed, before anything is drawn.
+    fn send(&mut self) {
+        if self.typed.is_empty() {
+            return;
+        }
+        for t in std::mem::take(&mut self.typed) {
+            let stroke = match t {
+                Typed::Char(c, with) => keymap::stroke(c).map(|s| (s, with)),
+                Typed::Key(code, with) => Some((Stroke { code, shift: false, group: 0 }, with)),
+                Typed::Hide => {
+                    self.hide();
+                    None
+                }
+            };
+            let Some((s, with)) = stroke else { continue };
+            // Ctrl+С on the Russian page is the Ctrl+C that apps know: the same key, in Latin.
+            let group = if with & (keymap::CTRL | keymap::ALT) != 0 { 0 } else { s.group };
+            let with = with | if s.shift { keymap::SHIFT } else { 0 };
+            let time = (clock() * 1000.0) as u64 as u32;
+            let other = with != 0 || group != 0;
+            if other {
+                self.keys.modifiers(with, 0, 0, group);
+            }
+            self.keys.key(time, s.code, 1);
+            self.keys.key(time, s.code, 0);
+            if other {
+                self.keys.modifiers(0, 0, 0, 0);
+            }
+        }
+        let _ = self.conn.flush();
+        if let Some(p) = &mut self.press
+            && p.sent == 0.0
+        {
+            p.sent = clock();
+        }
+    }
+
+    /// How many pixels it is below its place.
+    fn sunk(&self) -> f32 {
+        (self.away.x * self.fitted.1 as f32).round()
+    }
+
+    /// In pixels.
+    fn pixels(&self) -> (i32, i32) {
+        let of = |v: i32| (v as f64 * self.scale).round() as i32;
+        (of(self.size.0), of(self.size.1))
+    }
+
+    fn draw(&mut self, now: f64) -> Result<(), String> {
+        if self.role.is_none() || self.size.0 == 0 {
+            return Ok(());
+        }
+        let (w, h) = self.pixels();
+        if self.fitted != (w, h, self.scale) {
+            if self.fitted.2 != self.scale {
+                self.gpu.forget();
+            }
+            self.fitted = (w, h, self.scale);
+            self.gpu.resize(w, h);
+            self.board.fit((w, h), self.scale as f32, shape(self.size.0).1);
+            self.look.warm(&mut self.gpu, &mut self.board, (w, h))?;
+        }
+        let moving = self.away.moving();
+        if !(moving || self.board.changed) {
+            return Ok(());
+        }
+        match self.waiting {
+            // The screen is off, and nothing is shown until it isn't.
+            Some(since) if moving && now - since > 0.25 => {
+                let to = self.away.to;
+                self.away.jump(to);
+                self.board.changed = true;
+                if to > 0.0 {
+                    self.gone();
+                }
+                return Ok(());
+            }
+            Some(_) if !self.urgent => return Ok(()),
+            _ => {}
+        }
+        // A movement starts with its first frame, however long that took to come.
+        let dt = if self.stepped == 0.0 { 1.0 / 60.0 } else { (now - self.stepped).min(0.05) };
+        self.stepped = if moving { now } else { 0.0 };
+        self.away.step(dt as f32);
+        if self.away.x >= 1.0 && self.away.to >= 1.0 {
+            self.gone();
+            return Ok(());
+        }
+        let all = self.look.draw(&mut self.gpu, &self.board, (w, h));
+        (self.board.changed, self.urgent) = (false, false);
+        if self.waiting.is_none() {
+            self.surface.frame(&self.qh, ());
+            self.waiting = Some(now);
+        }
+        if let Some(v) = &self.viewport {
+            v.set_destination(self.size.0, self.size.1);
+        } else {
+            self.surface.set_buffer_scale(self.scale.round() as i32);
+        }
+        let press = self.press.take();
+        if let (Some(p), Some(_)) = (&self.presentation, press) {
+            // Filled in with the time below: the answer comes later, through the queue.
+            let drawn = Press { drawn: clock(), ..press.unwrap_or_default() };
+            p.feedback(&self.surface, &self.qh, drawn);
+        }
+        let down = self.sunk();
+        self.gpu.show(&all, down)
+    }
+
+    /// Milliseconds until something has to happen by itself.
+    fn sleep(&self, now: f64) -> i32 {
+        let stuck = (self.away.moving()).then_some(self.waiting).flatten().map(|t| t + 0.26);
+        let next = self.board.next().into_iter().chain(stuck).min_by(f64::total_cmp);
+        next.map_or(-1, |t| ((t - now) * 1000.0).ceil().max(0.0) as i32)
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
+    fn event(
+        s: &mut App,
+        r: &ZwlrLayerSurfaceV1,
+        e: zwlr_layer_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if s.role.as_ref() != Some(r) {
+            return;
+        }
+        match e {
+            zwlr_layer_surface_v1::Event::Configure { serial, width, height: h } => {
+                r.ack_configure(serial);
+                let (w, h) = (width as i32, h as i32);
+                if h != height(w) {
+                    // Turned on its side, or back.
+                    return s.ask_height(w);
+                }
+                if s.size != (w, h) {
+                    s.size = (w, h);
+                    s.board.changed = true;
+                    s.urgent = true;
+                }
+            }
+            zwlr_layer_surface_v1::Event::Closed => s.gone(),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for App {
+    fn event(s: &mut App, _: &wl_touch::WlTouch, e: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<App>) {
+        match e {
+            wl_touch::Event::Down { time, id, x, y, .. } => s.finger(Touch::Down, id, Some((x, y)), time),
+            wl_touch::Event::Motion { time, id, x, y } => s.finger(Touch::Move, id, Some((x, y)), time),
+            wl_touch::Event::Up { time, id, .. } => s.finger(Touch::Up, id, None, time),
+            wl_touch::Event::Cancel => {
+                s.touches.clear();
+                s.board.let_all_go();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for App {
+    fn event(
+        s: &mut App,
+        _: &wl_pointer::WlPointer,
+        e: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        match e {
+            wl_pointer::Event::Enter { surface_x, surface_y, .. } => s.mouse = (surface_x as f32, surface_y as f32),
+            wl_pointer::Event::Motion { time, surface_x, surface_y } => {
+                s.mouse = (surface_x as f32, surface_y as f32);
+                if s.touches.iter().any(|t| t.0 == MOUSE) {
+                    s.finger(Touch::Move, MOUSE, Some((surface_x, surface_y)), time);
+                }
+            }
+            wl_pointer::Event::Button { time, button: 0x110, state, .. } => {
+                let down = state == WEnum::Value(wl_pointer::ButtonState::Pressed);
+                let at = Some((s.mouse.0 as f64, s.mouse.1 as f64));
+                s.finger(if down { Touch::Down } else { Touch::Up }, MOUSE, at, time);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for App {
+    fn event(_: &mut App, seat: &wl_seat::WlSeat, e: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<App>) {
+        // ponytail: asked for once each time the seat changes; a device that comes and goes leaves a dead object.
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = e {
+            if c.contains(wl_seat::Capability::Touch) {
+                seat.get_touch(qh, ());
+            }
+            if c.contains(wl_seat::Capability::Pointer) {
+                seat.get_pointer(qh, ());
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for App {
+    fn event(
+        s: &mut App,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        s.waiting = None;
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for App {
+    fn event(s: &mut App, _: &wl_output::WlOutput, e: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<App>) {
+        if let wl_output::Event::Scale { factor } = e
+            && !s.told
+        {
+            s.scale = s.scale.max(factor as f64);
+        }
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
+    fn event(
+        s: &mut App,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        e: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = e {
+            (s.scale, s.told) = (scale as f64 / 120.0, true);
+            s.board.changed = true;
+        }
+    }
+}
+
+impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Press> for App {
+    fn event(
+        _: &mut App,
+        _: &wp_presentation_feedback::WpPresentationFeedback,
+        e: wp_presentation_feedback::Event,
+        p: &Press,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let wp_presentation_feedback::Event::Presented { tv_sec_lo, tv_nsec, .. } = e {
+            let shown = tv_sec_lo as f64 + tv_nsec as f64 * 1e-9;
+            let ms = |t: f64| (t - p.came) * 1000.0;
+            // The compositor counts in 32 bits. From a test's own pointer the time means nothing.
+            let late = ((p.came * 1000.0) as u64 as u32).wrapping_sub(p.finger);
+            let late = if late < 1000 { late.to_string() } else { "?".into() };
+            let sent = if p.sent > 0.0 { format!("{:.2}", ms(p.sent)) } else { "on release".into() };
+            eprintln!(
+                "press: reached us after {late} ms; then key sent {sent}, frame begun {:.2}, on the screen {:.2} ms",
+                ms(p.drawn),
+                ms(shown)
+            );
+        }
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for App {
+    fn event(
+        _: &mut App,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+    }
+}
+delegate_noop!(App: ignore wl_surface::WlSurface);
+delegate_noop!(App: ignore wp_presentation::WpPresentation);
+delegate_noop!(App: wl_compositor::WlCompositor);
+delegate_noop!(App: zwlr_layer_shell_v1::ZwlrLayerShellV1);
+delegate_noop!(App: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1);
+delegate_noop!(App: zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1);
+delegate_noop!(App: wp_viewporter::WpViewporter);
+delegate_noop!(App: wp_viewport::WpViewport);
+delegate_noop!(App: wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+
+fn give_keymap(keys: &zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1) -> std::io::Result<()> {
+    let text = keymap::text() + "\0";
+    // SAFETY: a new descriptor, which nobody else has.
+    let mut file = unsafe {
+        let fd = libc::memfd_create(c"pkeys".as_ptr(), libc::MFD_CLOEXEC);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        std::fs::File::from_raw_fd(fd)
+    };
+    file.write_all(text.as_bytes())?;
+    keys.keymap(wl_keyboard::KeymapFormat::XkbV1 as u32, file.as_fd(), text.len() as u32);
+    Ok(())
+}
+
+fn need<I>(g: &GlobalList, qh: &QueueHandle<App>, most: u32) -> Result<I, String>
+where
+    I: Proxy + 'static,
+    App: Dispatch<I, ()>,
+{
+    g.bind(qh, 1..=most, ()).map_err(|e| format!("{}: {e}", I::interface().name))
+}
+
+fn run(socket: UnixDatagram, shown: bool) -> Result<(), String> {
+    let text = |e: &dyn std::fmt::Display| e.to_string();
+    let conn = Connection::connect_to_env().map_err(|e| text(&e))?;
+    let (globals, mut queue) = registry_queue_init::<App>(&conn).map_err(|e| text(&e))?;
+    let qh = queue.handle();
+    let compositor: wl_compositor::WlCompositor = need(&globals, &qh, 4)?;
+    let shell = need(&globals, &qh, 4)?;
+    let seat: wl_seat::WlSeat = need(&globals, &qh, 5)?;
+    let maker: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 = need(&globals, &qh, 1)?;
+    let keys = maker.create_virtual_keyboard(&seat, &qh, ());
+    give_keymap(&keys).map_err(|e| text(&e))?;
+    globals.contents().with_list(|l| {
+        for g in l.iter().filter(|g| g.interface == "wl_output") {
+            globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, g.version.min(2), &qh, ());
+        }
+    });
+    let surface = compositor.create_surface(&qh, ());
+    let viewport =
+        need::<wp_viewporter::WpViewporter>(&globals, &qh, 1).ok().map(|v| v.get_viewport(&surface, &qh, ()));
+    if viewport.is_some()
+        && let Ok(f) = need::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>(&globals, &qh, 1)
+    {
+        f.get_fractional_scale(&surface, &qh, ());
+    }
+    let gpu = Gpu::new(&conn, &surface, (64, 64))?;
+    eprintln!("{} draws", gpu.name);
+    let mut app = App {
+        shell,
+        keys,
+        viewport,
+        presentation: need(&globals, &qh, 1).ok(),
+        role: None,
+        size: (0, 0),
+        scale: 1.0,
+        told: false,
+        fitted: (0, 0, 0.0),
+        gpu,
+        look: Look::new(),
+        board: Board::default(),
+        away: Spring::new(1.0, 22.0, 0.002),
+        stepped: 0.0,
+        waiting: None,
+        urgent: false,
+        touches: vec![],
+        mouse: (0.0, 0.0),
+        typed: vec![],
+        press: None,
+        prof: std::env::var_os("PKEYS_PROF").is_some(),
+        over: false,
+        surface,
+        qh,
+        conn: conn.clone(),
+    };
+    // The outputs say their scale.
+    queue.roundtrip(&mut app).map_err(|e| text(&e))?;
+    // The letters only depend on the scale, so they can be there before the keys are.
+    let (k, w) = (app.scale, 414);
+    let size = ((w as f64 * k) as i32, (height(w) as f64 * k) as i32);
+    app.board.fit(size, k as f32, shape(w).1);
+    app.look.warm(&mut app.gpu, &mut app.board, size)?;
+    app.fitted.2 = k;
+    if shown {
+        app.show();
+    }
+    while !app.over {
+        queue.dispatch_pending(&mut app).map_err(|e| text(&e))?;
+        let now = clock();
+        app.board.tick(now, &mut app.typed);
+        app.send();
+        app.draw(now)?;
+        conn.flush().map_err(|e| text(&e))?;
+        let Some(read) = queue.prepare_read() else {
+            continue;
+        };
+        let on = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let mut both = [on(read.connection_fd().as_raw_fd()), on(socket.as_raw_fd())];
+        // SAFETY: a list of two.
+        unsafe { libc::poll(both.as_mut_ptr(), 2, app.sleep(clock())) };
+        if both[0].revents != 0 {
+            read.read().map_err(|e| text(&e))?;
+        } else {
+            drop(read);
+        }
+        let mut word = [0; 16];
+        while let Ok(n) = socket.recv(&mut word) {
+            app.command(&String::from_utf8_lossy(&word[..n]));
+        }
+    }
+    Ok(())
+}
+
+fn main() {
+    let word = std::env::args().nth(1).unwrap_or_default();
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or("/tmp".into());
+    let path = dir.join("pkeys.sock");
+    let tell = |what: &str| UnixDatagram::unbound().and_then(|s| s.send_to(what.as_bytes(), &path)).is_ok();
+    let done = match word.as_str() {
+        "" | "--hidden" => {
+            if tell(if word.is_empty() { "show" } else { "" }) {
+                return; // it runs already
+            }
+            let _ = std::fs::remove_file(&path);
+            let socket = UnixDatagram::bind(&path).and_then(|s| s.set_nonblocking(true).map(|_| s));
+            let r = socket.map_err(|e| format!("{}: {e}", path.display())).and_then(|s| run(s, word.is_empty()));
+            let _ = std::fs::remove_file(&path);
+            r
+        }
+        "show" | "hide" | "toggle" | "quit" => tell(&word).then_some(()).ok_or("it isn't running".into()),
+        _ => Err("usage: pkeys [--hidden|show|hide|toggle|quit]".into()),
+    };
+    if let Err(e) = done {
+        eprintln!("pkeys: {e}");
+        std::process::exit(1);
+    }
+}

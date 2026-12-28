@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=pkeys
+GenericName=Keyboard (test)
+Comment=Shows the test keyboard beside the one of the system
+Exec=HOME/pkeys/run.sh
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;
