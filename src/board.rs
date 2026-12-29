@@ -146,7 +146,17 @@ pub const LANGUAGES: &[Language] = &[
             ["1234567890", "-/:;()€&@\"", ".,?!'"],
             ["[]{}#%^*+=", "_\\|~<>$£¥•", ".,?!'"],
         ],
-        first: &[('a', "àâæ"), ('u', "ùûü"), ('i', "îï"), ('o', "ôœ"), ('y', "ÿ"), ('€', "$£¥")],
+        // As on iOS, but with ù and ô, which French needs most, before û and ö.
+        first: &[
+            ('a', "àâæáäãåāª"),
+            ('e', "éèêëęėē"),
+            ('y', "ÿ"),
+            ('u', "ùûüúū"),
+            ('i', "îïìíįī"),
+            ('o', "ôœöòóõøōº"),
+            ('.', "…·"),
+            ('€', "$£¥₩₽"),
+        ],
     },
     Language {
         code: "de",
@@ -157,7 +167,17 @@ pub const LANGUAGES: &[Language] = &[
             ["1234567890", "-/:;()€&@\"", ".,?!'"],
             ["[]{}#%^*+=", "_\\|~<>$£¥•", ".,?!'"],
         ],
-        first: &[('"', "„“"), ('€', "$£¥")],
+        first: &[
+            ('e', "éèêëė"),
+            ('u', "ûùúū"),
+            ('i', "îïíīì"),
+            ('o', "ôòóõœøō"),
+            ('a', "àáâæãåā"),
+            ('y', "ÿ"),
+            ('"', "„“”«»"),
+            ('\'', "`’‚‘‹›"),
+            ('€', "$£¥₩₽"),
+        ],
     },
 ];
 /// The page with the first kind of emoji; the others come after it.
@@ -378,10 +398,12 @@ impl Board {
             let of = rows.map(|l| l.chars().count()).into_iter().max().unwrap_or(10) as f32;
             for (i, l) in rows.iter().enumerate() {
                 // The longest rows fill the width; shorter ones sit in the middle, the last between Shift and Back.
+                // Letters keep to the width of those above; the few signs of the last row share its room.
                 let n = l.chars().count() as f32;
-                let roomy = i == 2 && n + 3.0 <= of;
-                let (mut at, w, edge) =
-                    if roomy { (1.5, (of - 3.0) / n, 1.3) } else { ((of - n) / 2.0, 1.0, (of - n) / 2.0) };
+                let w = if i == 2 && self.page > 0 { (of - 3.0) / n } else { 1.0 };
+                let mut at = (of - n * w) / 2.0;
+                // Shift and Back are as wide in every language, where there is room.
+                let edge = (0.13 * of).min(at);
                 if i == 2 {
                     put(2, &mut 0.0, edge, of, Key::Shift);
                 }
@@ -801,7 +823,7 @@ mod tests {
     #[test]
     fn holding_gives_the_letter_behind() {
         for (language, keys, want) in
-            [("en", "auioe", "áúíóé"), ("ru", "еь", "ёъ"), ("fr", "aeucioy'", "àéùçîôÿ`"), ("de", "sae", "ßáé")]
+            [("en", "auioe", "áúíóé"), ("ru", "еь", "ёъ"), ("fr", "aeucioy'", "àéùçîôÿ`"), ("de", "saeuioy", "ßàéûîôÿ")]
         {
             let mut h = Hand::with(language);
             keys.chars().for_each(|c| h.hold(c));
@@ -809,11 +831,28 @@ mod tests {
         }
         // Its own come first, and none is there twice.
         let h = Hand::with("fr");
-        assert_eq!(h.0.behind(Key::Char('a')).collect::<String>(), "àâæáäãåā");
+        assert_eq!(h.0.behind(Key::Char('a')).collect::<String>(), "àâæáäãåāª");
         let mut h = Hand::with("de");
         h.tap(Key::Symbols);
         h.hold('"');
         assert_eq!(h.text(), "„");
+    }
+
+    /// On iOS the last row of German is on the same grid: y below d, and m below l.
+    #[test]
+    fn the_last_letters_are_below_others() {
+        for shape in [PORTRAIT, Shape { strip: 0.0, side: 44.0, ..PORTRAIT }] {
+            let mut h = Hand::with("de");
+            h.0.fit(if shape.strip > 0.0 { (828, 632) } else { (1792, 420) }, 2.0, shape);
+            let at = |k| h.0.keys.iter().find(|x| x.1 == k).map(|x| (x.0.x, x.0.w)).unwrap();
+            for (low, high) in "yxcvbnm".chars().zip("dfghjkl".chars()) {
+                assert_eq!(at(Key::Char(low)), at(Key::Char(high)), "{low}");
+            }
+            let mut en = Hand::with("en");
+            en.0.fit(h.0.size, 2.0, shape);
+            let shift = |b: &Board| b.keys.iter().find(|x| x.1 == Key::Shift).unwrap().0.w;
+            assert_eq!(shift(&h.0), shift(&en.0));
+        }
     }
 
     #[test]
