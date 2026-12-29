@@ -13,6 +13,11 @@ At first there is only English. In `~/.config/pkeys/config`:
 | `fr` | French, AZERTY |
 | `de` | German, QWERTZ |
 
+French and German letters are where the iPhone has them, and held ones have what they have there and a little more, the
+likeliest first. One key differs: after `n` the French iPhone has a key that writes an apostrophe after a letter and a
+lone `´` anywhere else. Here it is always the apostrophe, as pkeys doesn't know what stands before the cursor. `´`
+never joins a letter on the iPhone either; é, è and ê are behind `e`.
+
 Only those named are there, and the first is the one it starts with: `languages = ru, en` starts with Russian. The
 globe goes from one to the next; with a single language there is no globe. The line is read each time the keyboard comes
 up, so hide it and show it again. No need to build anything.
