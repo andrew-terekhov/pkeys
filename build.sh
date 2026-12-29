@@ -1,11 +1,12 @@
 #!/bin/bash
 # build.sh arm64|amd64|test|fmt: in Docker -> out/pkeys-<arch>
+# PKEYS_JOB names a cache of its own, for a second copy of the source.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p out
 me=$(id -u):$(id -g)
 run() { # image cargo-home commands
-  docker run --rm -v "$PWD":/src -v "$PWD/out":/out -v pkeys-$what:/target -v pkeys-cargo:$2/registry -v pkeys-git:$2/git \
+  docker run --rm -v "$PWD":/src -v "$PWD/out":/out -v pkeys-$what${PKEYS_JOB:+-$PKEYS_JOB}:/target -v pkeys-cargo:$2/registry -v pkeys-git:$2/git \
     -v pkeys-rustup-$what:/usr/local/rustup -v /usr/share/fonts:/usr/share/fonts:ro -e CARGO_TARGET_DIR=/target -w /src "$1" bash -euo pipefail -c "$3
 chown -R $me /src/src /src/Cargo.lock /out"
 }
