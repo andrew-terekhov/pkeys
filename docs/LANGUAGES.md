@@ -1,17 +1,23 @@
 # Languages
 
-## Removing one, or changing the order
+## Turning them on
 
-No need to build anything. In `~/.config/pkeys/config`:
+At first there is only English. In `~/.config/pkeys/config`:
 
-    languages = en
+    languages = en, fr
 
-Only these are there, and the first is the one it starts with: `languages = ru, en` starts with Russian. With a single
-language the globe goes away. Without this line all languages are there. It is read each time the keyboard comes up, so
-hide it and show it again.
+| Code | Language |
+|---|---|
+| `en` | English |
+| `ru` | Russian |
+| `fr` | French, AZERTY |
+| `de` | German, QWERTZ |
 
-The codes are those in `src/board.rs`; at present `en` and `ru`. Unknown ones are passed over, and if none is known all
-languages are there.
+Only those named are there, and the first is the one it starts with: `languages = ru, en` starts with Russian. The
+globe goes from one to the next; with a single language there is no globe. The line is read each time the keyboard comes
+up, so hide it and show it again. No need to build anything.
+
+Unknown codes are passed over. If none is known, or without this line, there is only English.
 
 ## Adding one
 
@@ -29,6 +35,7 @@ Language {
         ["1234567890", "-/:;()₮&@\"", ".,?!'"],
         ["[]{}#%^*+=", "_\\|~<>$€£•", ".,?!'"],
     ],
+    first: &[('ш', "щ"), ('в', "ю")],    // see 2
 },
 ```
 
@@ -41,14 +48,19 @@ it should have at least two keys fewer than the longest.
 Letters without a key of their own, the likeliest first:
 
 ```rust
-'ш' => "щ",
 'ё' => "е",
-'в' => "ю",
 ```
 
-This holds for every language that has the letter, so Russian gets `щ` and `ю` there as well. `ъ` needs nothing: it is
-behind `ь` already, for Russian. A letter with something behind it is sent when the finger leaves and not when it lands,
-so add only what is needed.
+This holds for every language that has the key. `ъ` needs nothing: it is behind `ь` already, for Russian. A letter with
+something behind it is sent when the finger leaves and not when it lands, so add only what is needed.
+
+What only one language should have goes into its `first`: Mongolian has `щ` behind `ш` and `ю` behind `в`, but Russian
+has keys for them. Holding a key alone gives the first one, and `first` comes before `others`, so it also changes the
+order. French has `à` before `á`:
+
+```rust
+first: &[('a', "àâæ")],
+```
 
 ### 3. Characters that are new: `EXTRA` in `src/keymap.rs`
 
@@ -60,7 +72,7 @@ such as `₮` goes first and joins it:
 …„“”’‘₮өӨүҮ
 ```
 
-Now build and look:
+Now add its code to the table above, build and look:
 
     ./build.sh test
 
@@ -69,7 +81,8 @@ Now build and look:
 ### Limits
 
 - `EXTRA` has room for 182 characters, and 115 are used. The test `spare_keys_are_enough` fails when it is full.
-- Letters from `EXTRA` can't be used with ctrl, alt or Super: apps don't know those keys. Russian can, because its
+- With ctrl, alt or Super, Latin letters are what they say, wherever they are: ctrl with A on AZERTY is ctrl+A.
+  Letters from `EXTRA` do nothing useful with them: apps don't know those keys. Russian can, because its
   letters are on the keys where they really are. The keymap has room for only one such alphabet beside the American
   one, as emoji take the last two of xkb's four layouts. To give another one that place, put its rows in `RU` and its
   xkb name for `ru` in `text()`, both in `src/keymap.rs`; Russian letters then need places in `EXTRA`.
@@ -80,5 +93,5 @@ Now build and look:
 ## Taking one out of the program
 
 Rarely worth it: a language costs a few hundred kilobytes for its letters, and none once the settings leave it out.
-Delete its block from `LANGUAGES`. Tests that type in that language then fail, and if only one is left also the one
-that presses the globe: delete those too. `RU` in `src/keymap.rs` can stay.
+Delete its block from `LANGUAGES`. Tests that choose that language then fail: delete those too. Keep `en`
+first: the first is the one that is there without settings. `RU` in `src/keymap.rs` can stay.

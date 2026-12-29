@@ -110,7 +110,10 @@ pub struct Language {
     pub abc: &'static str,
     /// The letters, and two pages with all else.
     pages: [[&'static str; 3]; 3],
+    /// What comes first behind a held key in this language, before what `others` has for all.
+    first: &'static [(char, &'static str)],
 }
+/// All there are. The first one is there when the settings name none.
 pub const LANGUAGES: &[Language] = &[
     Language {
         code: "en",
@@ -121,6 +124,7 @@ pub const LANGUAGES: &[Language] = &[
             ["1234567890", "-/:;()$&@\"", ".,?!'"],
             ["[]{}#%^*+=", "_\\|~<>€£¥•", ".,?!'"],
         ],
+        first: &[],
     },
     Language {
         code: "ru",
@@ -131,12 +135,35 @@ pub const LANGUAGES: &[Language] = &[
             ["1234567890", "-/:;()₽&@\"", ".,?!'"],
             ["[]{}#%^*+=", "_\\|~<>$€£•", ".,?!'"],
         ],
+        first: &[],
+    },
+    Language {
+        code: "fr",
+        name: "FR",
+        abc: "ABC",
+        pages: [
+            ["azertyuiop", "qsdfghjklm", "wxcvbn'"],
+            ["1234567890", "-/:;()€&@\"", ".,?!'"],
+            ["[]{}#%^*+=", "_\\|~<>$£¥•", ".,?!'"],
+        ],
+        first: &[('a', "àâæ"), ('u', "ùûü"), ('i', "îï"), ('o', "ôœ"), ('y', "ÿ"), ('€', "$£¥")],
+    },
+    Language {
+        code: "de",
+        name: "DE",
+        abc: "ABC",
+        pages: [
+            ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"],
+            ["1234567890", "-/:;()€&@\"", ".,?!'"],
+            ["[]{}#%^*+=", "_\\|~<>$£¥•", ".,?!'"],
+        ],
+        first: &[('"', "„“"), ('€', "$£¥")],
     },
 ];
 /// The page with the first kind of emoji; the others come after it.
 pub const EMOJI: usize = 3;
 
-/// What is behind a key that is held.
+/// What is behind a key that is held, in every language.
 fn others(c: char) -> &'static str {
     match c {
         'e' => "éèêëē",
@@ -194,7 +221,7 @@ struct Finger {
 pub struct Board {
     pub keys: Vec<(Rect, Key)>,
     pub language: usize,
-    /// Those the globe goes through; none means all there are.
+    /// Those the globe goes through; none means the first there is.
     chosen: Vec<usize>,
     pub shift: Latch,
     pub ctrl: Latch,
@@ -260,7 +287,7 @@ impl Board {
     }
 
     fn languages(&self) -> Vec<usize> {
-        if self.chosen.is_empty() { (0..LANGUAGES.len()).collect() } else { self.chosen.clone() }
+        if self.chosen.is_empty() { vec![0] } else { self.chosen.clone() }
     }
 
     /// Only these languages, by their codes, starting with the first. True when they are others than before.
@@ -376,8 +403,15 @@ impl Board {
     }
 
     /// What is behind a key; the first is what holding it alone gives.
-    pub fn behind(&self, k: Key) -> std::str::Chars<'static> {
-        if let Key::Char(c) = k { others(c).chars() } else { "".chars() }
+    pub fn behind(&self, k: Key) -> impl Iterator<Item = char> + use<> {
+        let (own, all) = match k {
+            Key::Char(c) => {
+                let own = LANGUAGES[self.language].first.iter().find(|f| f.0 == c);
+                (own.map_or("", |f| f.1), others(c))
+            }
+            _ => ("", ""),
+        };
+        own.chars().chain(all.chars().filter(move |c| !own.contains(*c)))
     }
 
     /// A finger is on a key.
@@ -590,12 +624,30 @@ mod tests {
 
     const PORTRAIT: Shape = Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 };
 
+    fn codes(c: &str) -> Vec<String> {
+        c.split(' ').map(String::from).collect()
+    }
+
     struct Hand(Board, Vec<Typed>, f64);
     impl Hand {
         fn new() -> Hand {
             let mut b = Board::default();
             b.fit((828, 632), 2.0, PORTRAIT);
             Hand(b, vec![], 10.0)
+        }
+        fn with(languages: &str) -> Hand {
+            let mut h = Hand::new();
+            h.0.choose(&codes(languages));
+            h.0.lay();
+            h
+        }
+        /// Holds a key until what is behind it shows, and lets go.
+        fn hold(&mut self, c: char) {
+            self.go(Touch::Down, 0, Key::Char(c));
+            self.2 += 0.5;
+            assert!(self.0.next().unwrap() <= self.2);
+            self.0.tick(self.2, &mut self.1);
+            self.go(Touch::Up, 0, Key::Char(c));
         }
         fn at(&self, k: Key) -> (f32, f32) {
             self.0.keys.iter().find(|x| x.1 == k).unwrap().0.middle()
@@ -625,7 +677,7 @@ mod tests {
 
     #[test]
     fn every_key_writes_something_real() {
-        let mut h = Hand::new();
+        let mut h = Hand::with(&LANGUAGES.iter().map(|l| l.code).collect::<Vec<_>>().join(" "));
         let mut seen = 0;
         h.0.each(|b| {
             seen += 1;
@@ -669,7 +721,7 @@ mod tests {
 
     #[test]
     fn russian_with_a_capital() {
-        let mut h = Hand::new();
+        let mut h = Hand::with("en ru");
         h.tap(Key::Globe);
         h.tap(Key::Shift);
         for c in "привет".chars() {
@@ -682,21 +734,64 @@ mod tests {
 
     #[test]
     fn holding_gives_the_letter_behind() {
-        let mut h = Hand::new();
-        h.tap(Key::Globe);
-        for (k, want) in [('е', "ё"), ('ь', "ъ")] {
-            h.go(Touch::Down, 0, Key::Char(k));
-            h.2 += 0.5;
-            assert!(h.0.next().unwrap() <= h.2);
-            h.0.tick(h.2, &mut h.1);
-            h.go(Touch::Up, 0, Key::Char(k));
-            assert_eq!(h.text(), want);
+        for (language, keys, want) in
+            [("en", "auioe", "áúíóé"), ("ru", "еь", "ёъ"), ("fr", "aeucioy'", "àéùçîôÿ`"), ("de", "sae", "ßáé")]
+        {
+            let mut h = Hand::with(language);
+            keys.chars().for_each(|c| h.hold(c));
+            assert_eq!(h.text(), want, "{language}");
         }
+        // Its own come first, and none is there twice.
+        let h = Hand::with("fr");
+        assert_eq!(h.0.behind(Key::Char('a')).collect::<String>(), "àâæáäãåā");
+        let mut h = Hand::with("de");
+        h.tap(Key::Symbols);
+        h.hold('"');
+        assert_eq!(h.text(), "„");
+    }
+
+    #[test]
+    fn french_and_german() {
+        let mut h = Hand::with("fr de");
+        h.tap(Key::Shift);
+        "azerty l'".chars().for_each(|c| h.tap(Key::Char(c)));
+        h.tap(Key::Shift);
+        h.hold('e');
+        h.tap(Key::Symbols);
+        h.tap(Key::Char('€'));
+        h.tap(Key::Globe);
+        h.tap(Key::Shift);
+        "über zwölf".chars().for_each(|c| h.tap(Key::Char(c)));
+        h.tap(Key::Shift);
+        h.hold('s');
+        assert_eq!(h.text(), "Azerty l'É€Über zwölfẞ");
+    }
+
+    /// Apps get the letter that is on the key, not the one an American keyboard has in that place.
+    #[test]
+    fn ctrl_takes_the_letter_shown() {
+        use keymap::{ALT, CTRL, SUPER};
+        for language in ["fr", "de"] {
+            let mut h = Hand::with(language);
+            for c in 'a'..='z' {
+                for (k, with) in [(Key::Ctrl, CTRL), (Key::Alt, ALT), (Key::Super, SUPER)] {
+                    h.tap(k);
+                    h.tap(Key::Char(c));
+                    assert_eq!(std::mem::take(&mut h.1), [Typed::Char(c, with)]);
+                }
+            }
+            // With those held only layout 0 is used, so all must be there.
+            for c in LANGUAGES[h.0.language].pages[0].iter().flat_map(|r| r.chars()) {
+                assert_eq!(keymap::stroke(c).unwrap().group, 0, "{c}");
+            }
+        }
+        // The American keys that say A, Q, Z and Y.
+        assert_eq!(['a', 'q', 'z', 'y'].map(|c| keymap::stroke(c).unwrap().code), [30, 16, 44, 21]);
     }
 
     #[test]
     fn signs_and_a_space_and_letters_again() {
-        let mut h = Hand::new();
+        let mut h = Hand::with("en ru");
         for k in [Key::Symbols, Key::Char(','), Key::Char(' '), Key::Char('a'), Key::Symbols, Key::Shift] {
             h.tap(k);
         }
@@ -728,7 +823,7 @@ mod tests {
     #[test]
     fn only_the_chosen_languages() {
         let mut h = Hand::new();
-        let codes = |c: &str| c.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(h.0.keys.iter().all(|k| k.1 != Key::Globe), "English alone, unless others are chosen");
         assert!(h.0.choose(&codes("ru xx en")) && !h.0.choose(&codes("ru en")));
         h.0.lay();
         h.tap(Key::Char('я'));
@@ -744,8 +839,10 @@ mod tests {
             h.0.fit((828, 632), 2.0, Shape { strip, ..PORTRAIT });
             assert!(h.0.keys.iter().all(|k| k.1 != Key::Globe && k.0.x + k.0.w <= 828));
         }
-        assert!(h.0.choose(&codes("xx")), "none that exists is all of them");
-        assert_eq!(h.0.languages().len(), LANGUAGES.len());
+        h.0.choose(&codes("ru"));
+        assert!(h.0.choose(&codes("xx")), "none that exists is English");
+        assert_eq!(h.0.languages(), [0]);
+        assert_eq!(LANGUAGES[h.0.language].code, "en");
     }
 
     #[test]

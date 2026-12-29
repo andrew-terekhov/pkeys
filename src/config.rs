@@ -13,7 +13,7 @@ pub struct Config {
     pub theme: String,
     /// What the microphone runs, in the words of a shell.
     pub dictation: String,
-    /// The codes of the languages, the first one first; none means all.
+    /// The codes of the languages, the first one first; none means English.
     pub languages: Vec<String>,
 }
 

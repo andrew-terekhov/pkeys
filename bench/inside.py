@@ -39,7 +39,7 @@ cmd = {'foot': ['foot', 'sh', '-c', 'cat >' + got], 'xterm': ['xterm', '-u8', '-
        'gtk': ['python3', '-c', GTK], 'qt': ['python3', '-c', QT], 'firefox': ['firefox', '--no-remote', 'http://127.0.0.1:8000/']}[app]
 sp.Popen(cmd, stdout=log('app'), stderr=sp.STDOUT); time.sleep(12 if app == 'firefox' else 3)
 if app == 'firefox': ptr_first = True
-os.makedirs('/root/.config/pkeys'); open('/root/.config/pkeys/config', 'w').write('dictation = touch /tmp/said\n')
+os.makedirs('/root/.config/pkeys'); open('/root/.config/pkeys/config', 'w').write('dictation = touch /tmp/said\nlanguages = en, ru\n')
 keys = sp.Popen(['/out/pkeys-amd64'], env=dict(os.environ, PKEYS_PROF='1'), stdout=log('pkeys'), stderr=sp.STDOUT); time.sleep(1.5)
 shot = lambda n: sp.run(['grim', f'/out/{app}-{n}.png'])
 top = H - 316 + 44  # of the first row of letters

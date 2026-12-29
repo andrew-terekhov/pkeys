@@ -2,10 +2,10 @@
 
 ![The dark and the light theme, two of Omarchy, and emoji](docs/themes.jpg)
 
-An on-screen keyboard for wlroots desktops (labwc, sway) on phones. English and Russian, laid out as on an iPhone,
-with emoji and a row with esc, ctrl and the arrows. It has keys for Super (twice for Super alone), for putting it away
-and for starting dictation, and buzzes for each key where feedbackd runs. It needs few megabytes: the processor draws
-only the keys that changed.
+An on-screen keyboard for wlroots desktops (labwc, sway) on phones. English, and in the settings Russian, French
+(AZERTY) and German (QWERTZ), laid out as on an iPhone, with emoji and a row with esc, ctrl and the arrows. It has keys
+for Super (twice for Super alone), for putting it away and for starting dictation, and buzzes for each key where
+feedbackd runs. It needs few megabytes: the processor draws only the keys that changed.
 
     pkeys                starts it and shows it; when it already runs, only shows it
     pkeys --hidden       starts it without showing it
@@ -36,7 +36,8 @@ next login does.
 Themes are `dark`, `light` and `system`, which takes the colours of the theme of Omarchy and follows it when it
 changes.
 `dictation` is what the microphone runs, in a shell.
-`languages` are the ones the globe goes through; leave one out and it is gone.
+`languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY) and `de` (QWERTZ).
+Without this line there is only English, and no globe.
 
 ## Dictation
 

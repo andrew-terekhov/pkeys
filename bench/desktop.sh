@@ -1,7 +1,7 @@
 #!/bin/bash
 # desktop.sh BINARY: runs on the phone. pkeys as the keyboard of the desktop, in a labwc of Orchard without a screen: when
 # it opens and closes, and whether omarchy-keyboard still works. Nothing of it touches the real desktop.
-H=$(cd "$(dirname "$0")" && pwd); B=$H/$1; D=$(mktemp -d); mkdir -m700 $D/run; mkdir -p $D/c $D/config; J=()
+H=$(cd "$(dirname "$0")" && pwd); B=$H/$1; D=$(mktemp -d); mkdir -m700 $D/run; mkdir -p $D/c $D/config/pkeys; echo "languages = en, ru" >$D/config/pkeys/config; J=()
 stop() { "$B" quit; sleep .2; kill ${J[@]} 2>/dev/null; sleep .3; rm -r "$D"; }; trap stop EXIT
 sed "s|<keyboard>|<onScreenKeyboard listener=\"$B listen\" /><keyboard>|; s|/tmp/super|$D/super|g" $H/rc.xml >$D/c/rc.xml
 export XDG_RUNTIME_DIR=$D/run XDG_CONFIG_HOME=$D/config OMARCHY_PATH=/usr/share/omarchy PSHELL_FONTS=$H/../fonts; unset WAYLAND_DISPLAY DISPLAY

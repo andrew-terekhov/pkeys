@@ -1,7 +1,7 @@
 #!/bin/bash
 # phone.sh BINARY: runs on the phone. pkeys and the keyboard of the system, one after the other, in a labwc of their own
 # that has no screen: nothing of it touches the desktop. Tells how long a press takes until the key and the picture.
-H=$(cd "$(dirname "$0")" && pwd); D=$(mktemp -d); mkdir -m700 $D/run; mkdir $D/c; cp "$H/rc.xml" $D/c/; J=()
+H=$(cd "$(dirname "$0")" && pwd); D=$(mktemp -d); mkdir -m700 $D/run; mkdir -p $D/c $D/config/pkeys; echo "languages = en, ru" >$D/config/pkeys/config; cp "$H/rc.xml" $D/c/; J=()
 stop() { kill ${J[@]} 2>/dev/null; sleep .3; rm -r "$D"; }; trap stop EXIT
 export XDG_RUNTIME_DIR=$D/run XDG_CONFIG_HOME=$D/config PSHELL_FONTS=$H/../fonts WVKBD_STATE_FILE=$D/state; unset WAYLAND_DISPLAY DISPLAY
 WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 labwc -C $D/c >$D/labwc.log 2>&1 & J+=($!)
