@@ -21,6 +21,7 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 | `buzz.rs` | Vibration, by feedbackd |
 | `policy.rs` | When the keyboard opens and closes by itself |
 | `place.rs` | Taking the place of the stock keyboard |
+| `desktop.sh` | `enable`, `disable`, and keeping it running |
 
 ## Fingers
 
@@ -99,7 +100,8 @@ in the overview.
 One thing remains: `omarchy-keyboard restart`, which runs with each new theme, waits 2 s for the stand-in to end and
 then says `Prior keyboard did not stop`. This is harmless.
 
-`phone/desktop.sh` starts pkeys again if it dies, and after five quick failures brings the stock keyboard back.
+`pkeys enable` runs `src/desktop.sh`, which is part of the program. Its `session` part is what the autostart runs: it
+starts pkeys again if it dies, and after five quick failures brings the stock keyboard back.
 
 ## Checking
 
@@ -108,7 +110,8 @@ then says `Prior keyboard did not stop`. This is harmless.
     bench/turn.sh            rotation, other scales, quick hiding and showing
     bench/themes.sh          every theme, and changing it while the keyboard is up
     bench/desktop.sh BINARY  on the phone: opening, closing and the commands of the desktop
+    bench/enable.sh BINARY   on the phone: enabling, removing the program, disabling
     bench/phone.sh BINARY    on the phone: times and memory, beside the stock keyboard
 
-The last two run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
+The last three run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
 `pkeys-bench` (`docker build -t pkeys-bench bench`).

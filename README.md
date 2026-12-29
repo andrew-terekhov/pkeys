@@ -11,13 +11,19 @@ only the keys that changed.
     pkeys --hidden       starts it without showing it
     pkeys show|hide|toggle|quit
     pkeys theme [NAME]   says which theme is on, or chooses another
+    pkeys enable         on Orchard: makes it the keyboard of the desktop, now and from each login on
+    pkeys disable        brings the stock keyboard back
 
 ## On Orchard
 
-`pkeys --desktop` takes the place of the keyboard of Omarchy, and `pkeys listen` reads what labwc tells about text
-fields (`<onScreenKeyboard listener="…" />`). It opens after a tap on a field, never by itself; put away, it stays
-away until the field is tapped again. The tile and the panels of the desktop work as before. `phone/replace.sh`
-sets this up from a folder with the program, and `phone/stock.sh` undoes it.
+`pkeys enable` puts pkeys in the place of the stock keyboard, and `pkeys disable` undoes it. It opens after a tap on a
+field, never by itself; put away, it stays away until the field is tapped again. The tile and the panels of the desktop
+work as before.
+
+`enable` changes one line of `~/.config/labwc/rc.xml` and adds one to `~/.config/labwc/autostart`, with a copy of each
+beside it (`.before-pkeys`). Both lines look for the program first: if it is ever removed without `disable`, the stock
+keyboard is back at the next login. After an update, `pkeys enable` starts the new version right away; otherwise the
+next login does.
 
 ## Settings
 
@@ -40,7 +46,8 @@ letters come back.
 the frame on the screen. It never writes which key it was.
 
 Needs `wlr-layer-shell-v1`, `virtual-keyboard-v1`, and Inter, Noto Sans or DejaVu Sans; for emoji Noto Color Emoji.
-Inter looks best. `PSHELL_FONTS` can name a folder with fonts that aren't installed.
+Inter looks best (`inter-font` on Arch). `PSHELL_FONTS` can name a folder with fonts that aren't installed; `enable`
+looks for a folder `fonts` beside the program.
 
 ## Building
 

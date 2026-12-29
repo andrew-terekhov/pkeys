@@ -24,6 +24,7 @@ use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixDatagram;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 use wayland_client::backend::WaylandError;
@@ -786,7 +787,17 @@ fn main() {
                 Ok(())
             }
         },
-        _ => Err("usage: pkeys [--hidden|--desktop|listen|show|hide|toggle|theme [NAME]|quit]".into()),
+        "enable" | "disable" | "session" => std::env::current_exe()
+            .and_then(|me| {
+                let script = include_str!("desktop.sh");
+                Err(std::process::Command::new("sh").args(["-c", script, "pkeys"]).arg(me).arg(&word).exec())
+            })
+            .map_err(|e: std::io::Error| e.to_string()),
+        "--version" => {
+            println!("pkeys {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => Err("usage: pkeys [enable|disable|show|hide|toggle|theme [NAME]|quit|--hidden|--version]".into()),
     };
     if let Err(e) = done {
         eprintln!("pkeys: {e}");

@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=pkeys
-GenericName=On-screen keyboard
-Comment=Shows the keyboard
-Exec=HOME/pkeys/run.sh
-Icon=input-keyboard
-Terminal=false
-Categories=Utility;

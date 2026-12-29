@@ -23,6 +23,9 @@ The test's compositor had pkeys' picture 2.5 ms after the press, 5.2 at worst. A
 Opening the emoji page takes 98 ms (one press, on an earlier build of the same day): it reads the font, 10 MB, each
 time, and frees it after.
 
+These are with single files of Inter. With `inter-font` of Arch, which has all of Inter in one file of 13 MB, the
+emoji page needs 33 MB while it is open; everything else is the same.
+
 ## As the keyboard of the desktop
 
 `pkeys --desktop` right after the start, hidden: 5.8 MB, the listener 3.1 MB, the stand-in for the stock keyboard
