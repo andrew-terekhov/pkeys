@@ -225,11 +225,15 @@ pub struct Alts {
     pub list: Vec<char>,
     pub boxes: Vec<Rect>,
     pub pick: usize,
+    /// The finger has left where it was, and now chooses.
+    slid: bool,
 }
 
 struct Finger {
     id: i32,
     key: usize,
+    /// Where it is, until a strip opens over it.
+    x: f32,
     /// It has already done its thing.
     done: bool,
     /// When it does it again, and what that was.
@@ -543,7 +547,7 @@ impl Board {
                     || key.repeats()
                     || matches!(key, Key::Char(_)) && !hold && !turns;
                 let again = if key.repeats() { now + HOLD } else { f64::MAX };
-                self.down.push(Finger { id, key: i, done, again, what: None });
+                self.down.push(Finger { id, key: i, x: finger.0, done, again, what: None });
                 self.held = hold.then_some((id, i, now + HOLD));
                 self.changed = true;
                 if done {
@@ -561,13 +565,23 @@ impl Board {
                 {
                     self.cancel(id);
                 }
-                let mine = |a: &&mut Alts| self.down.iter().any(|d| d.id == id && d.key == a.key);
-                if let Some(a) = self.alts.as_mut().filter(mine) {
+                let roll = ROLL * self.k;
+                let Some(d) = self.down.iter_mut().find(|d| d.id == id) else {
+                    return;
+                };
+                if let Some(a) = self.alts.as_mut().filter(|a| a.key == d.key) {
+                    // A thumb that rests trembles: what is lit stays until it slides.
+                    a.slid |= (x - d.x).abs() > roll;
+                    if !a.slid {
+                        return;
+                    }
                     let far = |r: &Rect| ((r.x + r.w / 2) as f32 - x).abs();
                     let near =
                         (0..a.boxes.len()).min_by(|i, j| far(&a.boxes[*i]).total_cmp(&far(&a.boxes[*j]))).unwrap_or(0);
                     self.changed |= near != a.pick;
                     a.pick = near;
+                } else {
+                    d.x = x;
                 }
             }
             Touch::Up => {
@@ -691,17 +705,27 @@ impl Board {
     /// The letters behind a held one, in a strip above it.
     fn open_alts(&mut self, i: usize) {
         let (r, key) = self.keys[i];
-        let list: Vec<char> = self.behind(key).collect();
+        let mut list: Vec<char> = self.behind(key).collect();
         // Over the first row there is less room, but below it would be under the thumb.
         let y = (r.y - self.row).max(0);
         let n = list.len() as i32;
-        let w = r.w.max(self.px(38.0));
         let edge = self.side.max(self.px(4.0));
-        let last = (self.size.0 - edge - n * w).max(edge);
-        // The first one, which is chosen already, right over the finger where there is room.
-        let x = (r.x + (r.w - w) / 2).clamp(edge, last);
+        let w = r.w.max(self.px(38.0)).min((self.size.0 - 2 * edge) / n);
+        let last = self.size.0 - edge - n * w;
+        // The first one, which is chosen already, is right over the finger, and the others go on to the right. Where
+        // they have no room there they go to the left, as on iOS, and only what has none there either to the right.
+        let over = (r.x + (r.w - w) / 2).max(edge);
+        let mut pick = 0;
+        let x = if over <= last + w / 4 {
+            over.min(last)
+        } else {
+            let x = (over - (n - 1) * w).clamp(edge, last);
+            pick = ((r.x + r.w / 2 - x) / w).clamp(0, n - 1) as usize;
+            list[..=pick].reverse();
+            x
+        };
         let boxes = (0..n).map(|j| Rect::new(x + j * w, y, w, self.row)).collect();
-        self.alts = Some(Alts { key: i, list, boxes, pick: 0 });
+        self.alts = Some(Alts { key: i, list, boxes, pick, slid: false });
         self.changed = true;
     }
 }
@@ -892,6 +916,74 @@ mod tests {
         }
         // The American keys that say A, Q, Z and Y.
         assert_eq!(['a', 'q', 'z', 'y'].map(|c| keymap::stroke(c).unwrap().code), [30, 16, 44, 21]);
+    }
+
+    /// Left edge, middle and right edge, for a thumb anywhere on the key: it may tremble, and reaches all there are.
+    #[test]
+    fn the_strip_of_a_held_key() {
+        let sizes = [(320, 568), (414, 896), (768, 1024), (568, 320), (896, 414), (1024, 768)];
+        for ((w, h), language) in sizes.into_iter().flat_map(|s| ["en", "fr", "de"].map(|l| (s, l))) {
+            let mut h = {
+                let mut b = Board::default();
+                b.choose(&codes(language));
+                let (shape, unit, high) = Shape::of(w, Some(h));
+                b.fit((w * 2, high * 2), 2.0 * unit, shape);
+                Hand(b, vec![], 10.0)
+            };
+            let k = h.0.k;
+            for page in 0..3 {
+                h.0.page = page;
+                h.0.lay();
+                for (r, key) in h.0.keys.clone() {
+                    let all: Vec<char> = h.0.behind(key).collect();
+                    let y = r.middle().1;
+                    for part in [0.1, 0.5, 0.9] {
+                        let from = r.x as f32 + r.w as f32 * part;
+                        for goal in 0..all.len() {
+                            h.0.touch(Touch::Down, 0, from, y, h.2, &mut h.1);
+                            h.2 += 0.5;
+                            h.0.tick(h.2, &mut h.1);
+                            let a = h.0.alts.clone().unwrap();
+                            let what = format!("{language} {w} {key:?} {part} {goal}");
+                            let (first, last) = (a.boxes[0], a.boxes[a.boxes.len() - 1]);
+                            assert!(first.x >= 0 && last.x + last.w <= w * 2, "{what}: {a:?}");
+                            // The likeliest one is lit, over the middle of the key.
+                            let lit = a.boxes[a.pick];
+                            let middle = r.x + r.w / 2;
+                            assert_eq!(a.list[a.pick], all[0], "{what}");
+                            assert!(lit.x <= middle && middle <= lit.x + lit.w, "{what}: {a:?}");
+                            for by in [3.0, -4.0, 6.0, -6.0] {
+                                h.0.touch(Touch::Move, 0, from + by * k, y, h.2, &mut h.1);
+                                assert_eq!(h.0.alts.as_ref().unwrap().pick, a.pick, "{what}");
+                            }
+                            // Over all of them and back.
+                            let there = a.list.iter().position(|c| *c == all[goal]).unwrap();
+                            for i in (0..a.list.len()).chain([there]) {
+                                h.0.touch(Touch::Move, 0, a.boxes[i].middle().0, y, h.2, &mut h.1);
+                            }
+                            h.0.touch(Touch::Up, 0, 0.0, 0.0, h.2, &mut h.1);
+                            h.2 += 0.5;
+                            assert_eq!(h.text(), all[goal].to_string(), "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where there is room they go to the right, elsewhere to the left.
+    #[test]
+    fn which_way_the_strip_goes() {
+        let mut h = Hand::with("fr");
+        for (key, want, pick) in [('a', "àâæáäãåāª", 0), ('e', "éèêëęėē", 0), ('u', "ūúüûù", 4), ('o', "ºōøõóòöœô", 8)]
+        {
+            h.go(Touch::Down, 0, Key::Char(key));
+            h.2 += 0.5;
+            h.0.tick(h.2, &mut h.1);
+            let a = h.0.alts.clone().unwrap();
+            assert_eq!((a.list.iter().collect::<String>().as_str(), a.pick), (want, pick));
+            h.0.let_all_go();
+        }
     }
 
     #[test]

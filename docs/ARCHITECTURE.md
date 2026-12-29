@@ -44,6 +44,9 @@ both.
   that change the keyboard: Shift, ctrl, alt, Super, the globe, `123`, Enter. A second finger going down also makes
   them act, so two thumbs keep their order.
 
+The strip opens with its first letter lit, right over the finger, and the others go on to the right. Where they don't
+fit they go to the left, as on iOS. What is lit stays until the finger has slid 8 dp, since a resting thumb trembles.
+
 Thumbs land low. All of the bottom strip below `123` therefore belongs to `123`, and its first 12 dp belong to the
 row of the space bar.
 
