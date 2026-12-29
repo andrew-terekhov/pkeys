@@ -43,13 +43,23 @@ Without this line there is only English, and no globe.
 
 ## Dictation
 
-The microphone runs the dictation engine chosen in Omarchy. A good match is
-[tinyasr-dictate](https://github.com/andrew-terekhov/tinyasr-dictate): it works offline on the phone, in English, Russian
-and Ukrainian, and types each sentence as soon as you pause. Once it is installed, `omarchy-dictation-use tinyasr`
-chooses it.
+The microphone runs `omarchy-dictation toggle`, and so the dictation engine chosen in Omarchy, unless `dictation` in the
+settings names something else. A good match is [tinyasr-dictate](https://github.com/andrew-terekhov/tinyasr-dictate): it
+works offline, on the phone itself, and types each sentence as soon as you pause.
+[Install it](https://github.com/andrew-terekhov/tinyasr-dictate#on-orchard), then choose it with
+`omarchy-dictation-use tinyasr`.
 
-While tinyasr-dictate or voxtype listens, the microphone is lit in the accent of the theme, and grey until the text is
-there. Other programs work too, but nothing shows that they listen.
+Checked with pkeys: English and Russian, which are on from the start. tinyasr-dictate itself adds other languages, and
+downloads the models they need. For German:
+
+    tinyasr-dictate languages add de
+
+[Its list of languages](https://github.com/andrew-terekhov/tinyasr-dictate/blob/main/docs/LANGUAGES.md) has all the
+codes. The languages of the keyboard are set separately, with `languages` in the settings of pkeys.
+
+While tinyasr-dictate or voxtype listens, the microphone is lit: white on the dark theme, black on the light one, in the
+accent with `system`. After you stop it is grey until the rest of the text is there. Other programs work too, but
+nothing shows that they listen.
 
 ## Notes
 

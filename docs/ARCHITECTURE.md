@@ -81,6 +81,22 @@ opens, and they and the fonts are freed when it closes. While the keyboard is hi
 
 The slide is a margin of the layer that the compositor moves; the picture stays the same.
 
+## The light on the microphone
+
+`dictation.rs` knows two programs, by what they leave in `$XDG_RUNTIME_DIR`. tinyasr-dictate was checked in version
+0.2.0; [it describes the same](https://github.com/andrew-terekhov/tinyasr-dictate/blob/v0.2.0/docs/ARCHITECTURE.md#the-socket).
+
+| Microphone | tinyasr-dictate: `status` sent to `tinyasr-dictate/socket` | voxtype: the file `voxtype/state` |
+|---|---|---|
+| lit | `recording` | `recording`, `streaming` |
+| grey | `recognizing`, `typing` | `transcribing` |
+| off | an empty answer, or nobody answers | anything else, or no file |
+
+tinyasr-dictate types sentences while it still records, and answers `recording` all the while, so the light stays on
+until the recording ends. Then it answers `recognizing`, also while it types the last sentences; `typing` comes only
+when it is set to type everything at the end. After `cancel` the answer is empty. The socket is there only while it
+works.
+
 ## Opening by itself
 
 This needs the labwc of Orchard, which tells a listener what happens, one line each: `field on 1`, `press`,
