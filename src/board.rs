@@ -268,6 +268,10 @@ impl Shape {
 const TOP: f32 = 6.0;
 /// How far below the space bar a finger is still on its row: thumbs land low.
 const LOW: f32 = 12.0;
+/// The microphone is only what is this far around its middle: the circle that is drawn and a little more. A finger that
+/// came down there may roll a bit further, as thumbs do in a tap.
+const MIC: f32 = 22.0;
+const ROLL: f32 = 8.0;
 /// How wide the first key of that row is, in tenths of all of it.
 const FIRST: f32 = 1.25;
 
@@ -423,9 +427,32 @@ impl Board {
         self.down.iter().any(|d| d.key == i)
     }
 
+    /// Whether a place is within so many dp of the middle of a key.
+    fn around(&self, i: usize, (x, y): (f32, f32), far: f32) -> bool {
+        let (mx, my) = self.keys[i].0.middle();
+        (x - mx).hypot(y - my) <= far * self.k
+    }
+
+    /// The finger on the microphone, and which key that is.
+    fn on_mic(&self) -> Option<(i32, usize)> {
+        let mic = |d: &&Finger| self.keys.get(d.key).is_some_and(|k| k.1 == Key::Mic);
+        self.down.iter().find(mic).map(|d| (d.id, d.key))
+    }
+
+    /// The key below this finger does nothing any more.
+    fn cancel(&mut self, id: i32) {
+        self.down.retain(|d| d.id != id);
+        self.changed = true;
+    }
+
     pub fn touch(&mut self, what: Touch, id: i32, x: f32, y: f32, now: f64, out: &mut Vec<Typed>) {
         match what {
             Touch::Down => {
+                // A second finger means that someone types, or that a hand lies on it: no dictation.
+                if let Some((mic, _)) = self.on_mic() {
+                    self.cancel(mic);
+                }
+                let finger = (x, y);
                 // Between the edge and the first key is still that key.
                 let x = x.clamp(self.side as f32, (self.size.0 - self.side - 1) as f32);
                 let y = y.max(self.px(TOP) as f32);
@@ -444,6 +471,10 @@ impl Board {
                     return;
                 };
                 let key = self.keys[i].1;
+                // Beside the microphone is nothing: nobody aims there, and Enter or Hide by accident are no better.
+                if key == Key::Mic && !self.around(i, finger, MIC) {
+                    return;
+                }
                 // Two thumbs: the first key counts as soon as the second goes down.
                 self.alts = None;
                 self.held = None;
@@ -473,6 +504,12 @@ impl Board {
                 }
             }
             Touch::Move => {
+                if let Some((mic, i)) = self.on_mic()
+                    && mic == id
+                    && !self.around(i, (x, y), MIC + ROLL)
+                {
+                    self.cancel(id);
+                }
                 let mine = |a: &&mut Alts| self.down.iter().any(|d| d.id == id && d.key == a.key);
                 if let Some(a) = self.alts.as_mut().filter(mine) {
                     let far = |r: &Rect| ((r.x + r.w / 2) as f32 - x).abs();
@@ -890,5 +927,119 @@ mod tests {
         h.0.touch(Touch::Down, 0, 1.0, y, h.2, &mut h.1);
         h.0.touch(Touch::Up, 0, 1.0, y, h.2, &mut h.1);
         assert_eq!(h.text(), "a");
+    }
+
+    /// Upright and on its side, each with the globe and without.
+    fn every_way(mut see: impl FnMut(&mut Hand, &str)) {
+        let sideways = Shape { row: 42.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 };
+        for codes in [&["en", "ru"][..], &["en"]] {
+            for (size, shape) in [((828, 632), PORTRAIT), ((1792, 432), sideways)] {
+                let mut h = Hand::new();
+                h.0.choose(&codes.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+                h.0.fit(size, 2.0, shape);
+                assert_eq!(h.0.keys.iter().any(|k| k.1 == Key::Globe), codes.len() > 1);
+                see(&mut h, &format!("{codes:?} {size:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_microphone_is_only_its_circle() {
+        every_way(|h, way| {
+            let mic = h.0.keys.iter().position(|k| k.1 == Key::Mic).unwrap();
+            let (x, y) = h.at(Key::Mic);
+            // A finger comes down everywhere, 2 dp apart.
+            let (mut wide, mut high) = ((f32::MAX, 0f32), (f32::MAX, 0f32));
+            for fy in (0..h.0.size.1).step_by(4).map(|v| v as f32) {
+                for fx in (0..h.0.size.0).step_by(4).map(|v| v as f32) {
+                    h.0.touch(Touch::Down, 0, fx, fy, h.2, &mut h.1);
+                    if h.0.pressed(mic) {
+                        assert!((fx - x).hypot(fy - y) <= 44.0, "{way}: {fx} {fy}");
+                        wide = (wide.0.min(fx), wide.1.max(fx));
+                        high = (high.0.min(fy), high.1.max(fy));
+                    }
+                    h.0.let_all_go();
+                }
+            }
+            let (wide, high) = ((wide.1 - wide.0) / 2.0, (high.1 - high.0) / 2.0);
+            assert!((40.0..=44.0).contains(&wide) && (30.0..=44.0).contains(&high), "{way}: {wide} x {high} dp");
+        });
+    }
+
+    #[test]
+    fn beside_the_microphone_is_nothing() {
+        every_way(|h, way| {
+            let (x, y) = h.at(Key::Mic);
+            let r = h.0.keys.iter().find(|k| k.1 == Key::Mic).unwrap().0;
+            let mut beside = vec![(x - 50.0, y), (x + 50.0, y), ((r.x + r.w - 2) as f32, (r.y + r.h - 2) as f32)];
+            if h.0.strip > 0 {
+                // The empty room down to the corner.
+                beside.extend([(x + 90.0, y), (826.0, y), (826.0, (r.y + r.h - 1) as f32)]);
+            }
+            h.go(Touch::Down, 1, Key::Char('e'));
+            h.1.clear();
+            for (fx, fy) in beside {
+                h.0.touch(Touch::Down, 2, fx, fy, h.2, &mut h.1);
+                assert!(!h.0.has(2) && h.0.has(1), "{way}: {fx} {fy}");
+                h.0.touch(Touch::Up, 2, fx, fy, h.2, &mut h.1);
+                assert_eq!(h.1, [], "{way}: {fx} {fy}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_tap_on_the_microphone_always_counts() {
+        every_way(|h, way| {
+            let (x, y) = h.at(Key::Mic);
+            // However short, and though the thumb rolls a little.
+            for (dx, long, roll) in [(0.0, 0.0, 0.0), (30.0, 0.02, 10.0), (-40.0, 0.05, -8.0), (0.0, 2.0, 0.0)] {
+                h.0.touch(Touch::Down, 0, x + dx, y, h.2, &mut h.1);
+                assert!(h.0.has(0) && h.1.is_empty(), "{way}: only when it is lifted");
+                h.2 += long;
+                h.0.tick(h.2, &mut h.1);
+                h.0.touch(Touch::Move, 0, x + dx + roll, y, h.2, &mut h.1);
+                h.0.touch(Touch::Up, 0, x + dx + roll, y, h.2, &mut h.1);
+                assert_eq!(h.text(), "~", "{way}: {dx} {long}");
+            }
+        });
+    }
+
+    #[test]
+    fn sliding_off_or_a_second_finger_cancels_the_microphone() {
+        every_way(|h, way| {
+            let (x, y) = h.at(Key::Mic);
+            for (dx, dy) in [(70.0, 0.0), (-70.0, 0.0), (0.0, -70.0), (0.0, 70.0)] {
+                h.go(Touch::Down, 0, Key::Mic);
+                h.0.changed = false;
+                h.0.touch(Touch::Move, 0, x + dx, y + dy, h.2, &mut h.1);
+                assert!(!h.0.has(0) && h.0.changed, "{way}: it looks let go of");
+                // Coming back doesn't help.
+                h.go(Touch::Move, 0, Key::Mic);
+                h.go(Touch::Up, 0, Key::Mic);
+                assert_eq!(h.text(), "", "{way}");
+            }
+            // The second finger writes, or is on nothing at all.
+            for (at, want) in [(h.at(Key::Char('f')), "f"), ((x + 50.0, y), ""), ((x, h.0.size.1 as f32 - 1.0), "")] {
+                h.go(Touch::Down, 1, Key::Mic);
+                h.0.touch(Touch::Down, 2, at.0, at.1, h.2, &mut h.1);
+                h.go(Touch::Up, 1, Key::Mic);
+                h.0.touch(Touch::Up, 2, at.0, at.1, h.2, &mut h.1);
+                assert_eq!(h.text(), want, "{way}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_finger_from_elsewhere_never_becomes_the_microphone() {
+        every_way(|h, way| {
+            let (x, y) = h.at(Key::Mic);
+            for from in [h.at(Key::Enter), h.at(Key::Hide), (x + 50.0, y)] {
+                h.0.touch(Touch::Down, 0, from.0, from.1, h.2, &mut h.1);
+                h.go(Touch::Move, 0, Key::Mic);
+                h.go(Touch::Up, 0, Key::Mic);
+                assert!(!h.1.contains(&Typed::Dictate), "{way}: {from:?}");
+                h.1.clear();
+            }
+        });
     }
 }

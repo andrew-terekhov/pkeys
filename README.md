@@ -31,11 +31,13 @@ next login does.
 
     theme = dark
     dictation = omarchy-dictation toggle
+    sounds = on
     languages = en, ru
 
 Themes are `dark`, `light` and `system`, which takes the colours of the theme of Omarchy and follows it when it
 changes.
 `dictation` is what the microphone runs, in a shell.
+`sounds` are two soft notes when dictation starts and two lower ones when it stops; `off` silences them.
 `languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY) and `de` (QWERTZ).
 Without this line there is only English, and no globe.
 

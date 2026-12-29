@@ -13,6 +13,8 @@ pub struct Config {
     pub theme: String,
     /// What the microphone runs, in the words of a shell.
     pub dictation: String,
+    /// Whether it is heard when dictation starts and stops.
+    pub sounds: bool,
     /// The codes of the languages, the first one first; none means English.
     pub languages: Vec<String>,
 }
@@ -85,9 +87,10 @@ impl Config {
     fn from(text: &str) -> Config {
         let theme = value(text, "theme").filter(|t| THEMES.contains(t)).unwrap_or(THEMES[0]);
         let dictation = value(text, "dictation").unwrap_or("omarchy-dictation toggle");
+        let sounds = value(text, "sounds") != Some("off");
         let words = value(text, "languages").unwrap_or_default().split([',', ' ']);
         let languages = words.filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
-        Config { theme: theme.into(), dictation: dictation.into(), languages }
+        Config { theme: theme.into(), dictation: dictation.into(), sounds, languages }
     }
 
     pub fn read() -> Config {
@@ -161,6 +164,7 @@ mod tests {
     fn what_is_written_is_read() {
         assert_eq!(Config::from("").theme, "dark");
         assert_eq!(Config::from("theme = pink").theme, "dark");
+        assert!(Config::from("").sounds && Config::from("sounds = on").sounds && !Config::from("sounds = off").sounds);
         assert_eq!(Config::from("languages = RU, en\n").languages, ["ru", "en"]);
         let c = Config::from("# mine\ntheme=\"system\"\ndictation = my tool --now\n");
         assert_eq!((c.theme.as_str(), c.dictation.as_str()), ("system", "my tool --now"));
