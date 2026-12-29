@@ -34,10 +34,19 @@ next login does.
     languages = en, ru
 
 Themes are `dark`, `light` and `system`, which takes the colours of the theme of Omarchy and follows it when it
-changes. `dictation` is what the microphone runs, in a shell. While tinyasr-dictate or voxtype listens, the microphone is lit
-in the accent of the theme, and grey until the text is there; other programs work too, but nothing shows that they
-listen.
+changes.
+`dictation` is what the microphone runs, in a shell.
 `languages` are the ones the globe goes through; leave one out and it is gone.
+
+## Dictation
+
+The microphone runs the dictation engine chosen in Omarchy. A good match is
+[tinyasr-dictate](https://github.com/andrew-terekhov/tinyasr-dictate): it works offline on the phone, in English, Russian
+and Ukrainian, and types each sentence as soon as you pause. Once it is installed, `omarchy-dictation-use tinyasr`
+chooses it.
+
+While tinyasr-dictate or voxtype listens, the microphone is lit in the accent of the theme, and grey until the text is
+there. Other programs work too, but nothing shows that they listen.
 
 ## Notes
 
