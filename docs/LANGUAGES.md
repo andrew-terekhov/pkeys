@@ -70,11 +70,10 @@ first: &[('a', "àâæ")],
 ### 3. Characters that are new: `EXTRA` in `src/keymap.rs`
 
 Everything typed needs a place in the keymap. American and Russian letters have one. Add the others at the end of
-`EXTRA`, the small letter and then the capital. Two share a key; where the list ends with one alone, as here, a sign
-such as `₮` goes first and joins it:
+`EXTRA`, the small letter and then the capital. Two share a key, so a sign such as `₮`, which has no capital, goes last:
 
 ```rust
-…„“”’‘₮өӨүҮ
+…₩·ōŌөӨүҮ₮
 ```
 
 Now add its code to the table above, build and look:
@@ -85,7 +84,7 @@ Now add its code to the table above, build and look:
 
 ### Limits
 
-- `EXTRA` has room for 182 characters, and 115 are used. The test `spare_keys_are_enough` fails when it is full.
+- `EXTRA` has room for 182 characters, and 130 are used. The test `spare_keys_are_enough` fails when it is full.
 - With ctrl, alt or Super, Latin letters are what they say, wherever they are: ctrl with A on AZERTY is ctrl+A.
   Letters from `EXTRA` do nothing useful with them: apps don't know those keys. Russian can, because its
   letters are on the keys where they really are. The keymap has room for only one such alphabet beside the American
