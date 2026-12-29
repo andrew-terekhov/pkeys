@@ -331,7 +331,11 @@ impl Look {
         let middle = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
         let language = &LANGUAGES[b.language];
         let (word, size) = match key {
-            Key::Char(l) if emoji => return self.emoji(s, l, if pressed { 34.0 } else { 28.0 } * k, middle),
+            Key::Char(l) if emoji => {
+                // It is a quarter wider than its size, and must not grow over the next one.
+                let large = (34.0 * k).min(all.w as f32 / 1.3);
+                return self.emoji(s, l, if pressed { large } else { 28.0 * k }, middle);
+            }
             Key::Kind(i) => return self.emoji(s, emoji::KINDS[i].chars().next().unwrap_or(' '), 18.0 * k, middle),
             Key::Char(' ') => {
                 // Which language it is, small and in the corner.
@@ -344,8 +348,9 @@ impl Look {
                 let l = f.letter.unwrap_or(l);
                 // Pressed, the letter grows, so that it shows past the thumb. Drawn now, it is there when that happens.
                 let (small, large) = (if l.is_lowercase() { 24.0 } else { 22.5 } * k, 29.0 * k);
-                self.letter(l, large);
-                let size = if pressed { large } else { small };
+                // On the narrowest phones the widest ones have no room to grow.
+                let fits = self.letter(l, large).wide + k <= r.w as f32;
+                let size = if pressed && fits { large } else { small };
                 return self.word(s, l.encode_utf8(&mut [0; 4]), size, middle, ink);
             }
             Key::Symbols => (if b.page == 0 { "123" } else { language.abc }, 16.5),
@@ -374,6 +379,13 @@ impl Look {
                 let line = Rect::new(r.x + r.w / 2 - px(9.0), r.y + r.h - px(4.0), px(18.0), px(2.0));
                 s.round(line, k, SOLID | ink);
             }
+            // On a narrow phone the word would touch the edges of its key. Both sizes are there from the start, since the
+            // width may change without the letters being drawn again.
+            let [usual, small] = [size, 13.0].map(|size| {
+                let wide: f32 = word.chars().map(|l| self.letter(l, size * k).wide).sum();
+                (size, wide)
+            });
+            let size = if usual.1 + 6.0 * k > r.w as f32 { small.0 } else { usual.0 };
             return self.word(s, word, size * k, middle, ink);
         }
         let size = px(if above {
@@ -429,10 +441,20 @@ mod tests {
     /// Whatever fingers do, drawing only what changed gives the same picture as drawing all of it.
     #[test]
     fn parts_add_up_to_the_whole() {
-        let (w, h) = (828, 632);
+        // An iPhone, and the narrowest and the largest: an iPod touch and an iPad.
+        std::thread::scope(|s| {
+            for (w, h) in [(414, 896), (320, 568), (1024, 768)] {
+                s.spawn(move || parts_on(w, h));
+            }
+        });
+    }
+
+    fn parts_on(w: i32, h: i32) {
+        let (shape, unit, h) = Shape::of(w, Some(h));
+        let (w, h) = (w * 2, h * 2);
         let mut b = Board::default();
         b.choose(&["en", "ru"].map(String::from));
-        b.fit((w, h), 2.0, Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 });
+        b.fit((w, h), 2.0 * unit, shape);
         let colors =
             Config { theme: "dark".into(), dictation: String::new(), sounds: false, languages: vec![] }.colors();
         let (mut look, mut fresh) = (Look::new(colors), Look::new(colors));

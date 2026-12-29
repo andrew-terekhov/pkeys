@@ -25,6 +25,15 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 | `place.rs` | Taking the place of the stock keyboard |
 | `desktop.sh` | `enable`, `disable`, and keeping it running |
 
+## Sizes
+
+`Shape::of` in `board.rs` chooses rows and sides by the width and the height of the screen: a phone upright or on its
+side, or a tablet, whose shorter side has 600 dp or more. Letters, signs and gaps are measured in units, which are 1 dp
+on a phone and 1.25 on a tablet, and less where the keys would else take more than 58 % of the height. The layer only
+learns its width, so the height comes from `xdg-output`; without it every screen is taken for a phone, by its width.
+When the screen turns, the new width and the new size of the output come in any order, and the shape is right after
+both.
+
 ## Fingers
 
 `Board::touch` gets each touch and gives back what was typed. A key acts at one of two moments:

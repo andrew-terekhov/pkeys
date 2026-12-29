@@ -38,6 +38,7 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_n
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
@@ -48,19 +49,6 @@ use zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1};
 const NAME: &str = "wvkbd-pkeys";
 /// The mouse is a finger too, with a number that no real one has.
 const MOUSE: i32 = -1;
-/// Wider than this is a phone on its side: lower rows, and room for the notch and the round corners.
-const SIDEWAYS: i32 = 600;
-
-fn shape(w: i32) -> Shape {
-    if w > SIDEWAYS {
-        Shape { row: 42.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 }
-    } else {
-        Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 }
-    }
-}
-fn height(w: i32) -> i32 {
-    shape(w).height()
-}
 
 /// For so many seconds after the microphone was pressed, or a dictation program did something, its state is asked for
 /// this often: the sound and the light should come at once.
@@ -97,6 +85,8 @@ struct App {
     /// What the compositor gave, in its own units. Zero until it has.
     size: (i32, i32),
     scale: f64,
+    /// Each output by its number, as large as it is for windows. Those that don't say aren't here.
+    screens: Vec<(u32, i32, i32)>,
     /// The compositor says itself which scale is right, so that of the outputs doesn't count.
     told: bool,
     /// What the keys are laid out for.
@@ -204,13 +194,35 @@ impl App {
         self.away.jump(1.0);
         self.away.go(0.0, 0.0);
         self.size = (0, 0);
-        self.ask_height(1);
+        self.ask_height(self.width());
+    }
+
+    /// How wide it will probably be, before the compositor has said so.
+    fn width(&self) -> i32 {
+        self.screens.first().map_or(414, |s| s.1)
+    }
+
+    /// The shape for this width, how many dp a unit of it is, and its height.
+    fn shape(&self, w: i32) -> (Shape, f32, i32) {
+        // Nobody says which output it is on before it is there, but it is as wide as that. One that is as high as this
+        // is wide has just turned, and its new size is still to come.
+        let same = self.screens.iter().find(|s| s.1 == w).map(|s| s.2);
+        let turned = || self.screens.iter().find(|s| s.2 == w).map(|s| s.1);
+        // Another panel may take some of the width.
+        let any = || self.screens.first().map(|s| s.2);
+        Shape::of(w, same.or_else(turned).or_else(any))
+    }
+
+    /// Pixels for one unit of that shape.
+    fn unit(&self, w: i32) -> f32 {
+        self.scale as f32 * self.shape(w).1
     }
 
     fn ask_height(&self, w: i32) {
         if let Some(r) = &self.role {
-            r.set_size(0, height(w) as u32);
-            r.set_exclusive_zone(height(w) + self.sunk);
+            let h = self.shape(w).2;
+            r.set_size(0, h as u32);
+            r.set_exclusive_zone(h + self.sunk);
             r.set_margin(0, 0, -self.sunk, 0);
             self.surface.commit();
         }
@@ -368,7 +380,7 @@ impl App {
             self.fitted = (w, h, self.scale);
             self.screen.resize(w, h);
             self.look.forget();
-            self.board.fit((w, h), self.scale as f32, shape(self.size.0));
+            self.board.fit((w, h), self.unit(self.size.0), self.shape(self.size.0).0);
             self.look.warm(&mut self.board, (w, h))?;
         }
         let moving = self.away.moving();
@@ -437,11 +449,12 @@ impl App {
         Ok(())
     }
 
-    /// The letters only depend on the scale, so they can be there before the keys are.
+    /// The letters only depend on the scale and the unit, so they can be there before the keys are.
     fn warm(&mut self) -> Result<(), String> {
-        let (k, w) = (self.scale, 414);
-        let size = ((w as f64 * k) as i32, (height(w) as f64 * k) as i32);
-        self.board.fit(size, k as f32, shape(w));
+        let (k, w) = (self.scale, self.width());
+        let (shape, _, h) = self.shape(w);
+        let size = ((w as f64 * k) as i32, (h as f64 * k) as i32);
+        self.board.fit(size, self.unit(w), shape);
         self.look.warm(&mut self.board, size)
     }
 
@@ -470,7 +483,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for App {
             zwlr_layer_surface_v1::Event::Configure { serial, width, height: h } => {
                 r.ack_configure(serial);
                 let (w, h) = (width as i32, h as i32);
-                if h != height(w) {
+                if h != s.shape(w).2 {
                     // Turned on its side, or back.
                     return s.ask_height(w);
                 }
@@ -565,6 +578,32 @@ impl Dispatch<wl_output::WlOutput, ()> for App {
     }
 }
 
+impl Dispatch<zxdg_output_v1::ZxdgOutputV1, u32> for App {
+    fn event(
+        s: &mut App,
+        _: &zxdg_output_v1::ZxdgOutputV1,
+        e: zxdg_output_v1::Event,
+        id: &u32,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        if let zxdg_output_v1::Event::LogicalSize { width: w, height: h } = e {
+            match s.screens.iter_mut().find(|o| o.0 == *id) {
+                Some(o) => *o = (*id, w, h),
+                None => s.screens.push((*id, w, h)),
+            }
+            // It may come after the new width has, and then another shape may be right.
+            if s.size.0 > 0 {
+                s.fitted.0 = 0;
+                s.board.changed = true;
+                if s.shape(s.size.0).2 != s.size.1 {
+                    s.ask_height(s.size.0);
+                }
+            }
+        }
+    }
+}
+
 impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for App {
     fn event(
         s: &mut App,
@@ -623,6 +662,7 @@ delegate_noop!(App: wl_compositor::WlCompositor);
 delegate_noop!(App: zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(App: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1);
 delegate_noop!(App: zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1);
+delegate_noop!(App: zxdg_output_manager_v1::ZxdgOutputManagerV1);
 delegate_noop!(App: wp_viewporter::WpViewporter);
 delegate_noop!(App: wp_viewport::WpViewport);
 delegate_noop!(App: wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
@@ -685,9 +725,13 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
     let maker: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 = need(&globals, &qh, 1)?;
     let keys = maker.create_virtual_keyboard(&seat, &qh, ());
     give_keymap(&keys).map_err(|e| text(&e))?;
+    let sizes = need::<zxdg_output_manager_v1::ZxdgOutputManagerV1>(&globals, &qh, 3).ok();
     globals.contents().with_list(|l| {
         for g in l.iter().filter(|g| g.interface == "wl_output") {
-            globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, g.version.min(2), &qh, ());
+            let o = globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, g.version.min(2), &qh, ());
+            if let Some(s) = &sizes {
+                s.get_xdg_output(&o, &qh, g.name);
+            }
         }
     });
     let surface = compositor.create_surface(&qh, ());
@@ -710,6 +754,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         role: None,
         size: (0, 0),
         scale: 1.0,
+        screens: vec![],
         told: false,
         fitted: (0, 0, 0.0),
         screen: Screen::new(shm),
@@ -738,7 +783,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         qh,
         conn: conn.clone(),
     };
-    // The outputs say their scale.
+    // The outputs say their scale and size.
     queue.roundtrip(&mut app).map_err(|e| text(&e))?;
     app.warm()?;
     app.buzz.look();
@@ -760,8 +805,8 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
                 app.listen(false);
             }
         }
-        // The session may set its scale only after this has started.
-        if app.role.is_none() && app.board.k != app.scale as f32 {
+        // The session may set its scale only after this has started, and the screen may turn while it is hidden.
+        if app.role.is_none() && app.board.k != app.unit(app.width()) {
             app.warm()?;
         }
         app.draw(now)?;
