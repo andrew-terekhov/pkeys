@@ -232,7 +232,7 @@ pub struct Board {
     down: Vec<Finger>,
     held: Option<(i32, usize, f64)>,
     pub alts: Option<Alts>,
-    /// Pixels for one dp, and the size of all of it.
+    /// Pixels for one unit of the `Shape`, and the size of all of it.
     pub k: f32,
     size: (i32, i32),
     row: i32,
@@ -245,8 +245,9 @@ pub struct Board {
     pub changed: bool,
 }
 
-/// Sizes in dp.
-#[derive(Clone, Copy)]
+/// Sizes in units: one is a dp on most phones, and `Shape::of` says how much it is elsewhere. Letters, signs and
+/// corners are measured in it too.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub row: f32,
     /// The row above the letters.
@@ -259,9 +260,36 @@ pub struct Shape {
     pub foot: f32,
 }
 
+/// From this on, at its shorter side, a screen is a tablet. The smallest iPad has 744 dp, the largest iPhone 440.
+const TABLET: i32 = 600;
+/// A phone this much longer than wide has round corners and a notch, or a hole for the camera.
+const LONG: f32 = 1.9;
+/// How much of the screen it may take: what is written has to stay in sight.
+const MOST: f32 = 0.58;
+
 impl Shape {
-    pub fn height(&self) -> i32 {
-        (TOP + self.extra + 4.0 * self.row + self.strip + self.foot) as i32
+    fn height(&self) -> f32 {
+        TOP + self.extra + 4.0 * self.row + self.strip + self.foot
+    }
+
+    /// What suits a screen, how many dp one unit is there, and how high that makes it. Where the height of the screen
+    /// isn't known, it is taken for a phone.
+    pub fn of(w: i32, h: Option<i32>) -> (Shape, f32, i32) {
+        let tablet = h.is_some_and(|h| w.min(h) >= TABLET);
+        let sideways = h.map_or(w > TABLET, |h| w > h);
+        let long = h.is_none_or(|h| w as f32 > LONG * h as f32);
+        let shape = match (tablet, sideways) {
+            // As high as on an iPad: four rows of 264 pt upright and 352 on its side, and a bar above them of 50.
+            (true, false) => Shape { row: 50.0, extra: 38.0, side: 4.0, strip: 0.0, foot: 6.0 },
+            (true, true) => Shape { row: 66.0, extra: 38.0, side: 4.0, strip: 0.0, foot: 6.0 },
+            (false, true) => {
+                Shape { row: 42.0, extra: 32.0, side: if long { 44.0 } else { 4.0 }, strip: 0.0, foot: 10.0 }
+            }
+            (false, false) => Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 },
+        };
+        let usual: f32 = if tablet { 1.25 } else { 1.0 };
+        let unit = h.map_or(usual, |h| usual.min(MOST * h as f32 / shape.height()));
+        (shape, unit, (shape.height() * unit) as i32)
     }
 }
 /// Free above the first row.
@@ -280,6 +308,7 @@ impl Board {
         (v * self.k).round() as i32
     }
 
+    /// `k` is pixels for one unit of `s`.
     pub fn fit(&mut self, size: (i32, i32), k: f32, s: Shape) {
         (self.size, self.k) = (size, k);
         self.side = self.px(s.side);
@@ -1041,5 +1070,41 @@ mod tests {
                 h.1.clear();
             }
         });
+    }
+
+    #[test]
+    fn a_shape_for_every_screen() {
+        // The phone it was made for, and any phone of which only the width is known.
+        for h in [Some(896), None] {
+            assert_eq!(Shape::of(414, h), (PORTRAIT, 1.0, 316));
+        }
+        let side = Shape { row: 42.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 };
+        for h in [Some(414), None] {
+            assert_eq!(Shape::of(896, h), (side, 1.0, 216));
+        }
+        // An iPod touch: its keys are beside the space bar when it lies on its side, and it has no notch.
+        assert_eq!(Shape::of(320, Some(568)), (PORTRAIT, 1.0, 316));
+        let (s, _, h) = Shape::of(568, Some(320));
+        assert_eq!((s.strip, s.side, h), (0.0, 4.0, 185));
+        // iPads: as high as their own keyboard with its bar, 313 and 398.
+        for (w, h) in [(744, 1133), (768, 1024), (810, 1080), (820, 1180), (834, 1194), (1024, 1366)] {
+            let (up, side) = (Shape::of(w, Some(h)), Shape::of(h, Some(w)));
+            assert_eq!((up.1, up.2, side.1, side.2), (1.25, 312, 1.25, 392), "{w} {h}");
+        }
+    }
+
+    #[test]
+    fn no_screen_is_covered_and_no_key_too_small() {
+        for w in (320..1500).step_by(10) {
+            for h in (320..1500).step_by(10) {
+                let (shape, unit, high) = Shape::of(w, Some(h));
+                assert!(high as f32 <= 0.58 * h as f32, "{w} {h}: {high}");
+                assert!(shape.row * unit >= 31.0, "{w} {h}: {}", shape.row * unit);
+                let mut b = Board::default();
+                b.fit((w, high), unit, shape);
+                let last = b.keys.iter().map(|k| k.0.y + k.0.h).max().unwrap();
+                assert!(last <= high && b.keys.iter().all(|k| k.0.w >= 22 && k.0.x + k.0.w <= w), "{w} {h}");
+            }
+        }
     }
 }
