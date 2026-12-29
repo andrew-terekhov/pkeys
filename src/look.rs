@@ -3,6 +3,7 @@
 
 use crate::board::{Alts, Board, EMOJI, Key, LANGUAGES};
 use crate::config::Colors;
+use crate::dictation::Dictation;
 use crate::emoji;
 use pshell_kit::draw::icons;
 use pshell_kit::draw::surface::{Rect, Surface};
@@ -248,6 +249,7 @@ impl Look {
             Key::Ctrl => b.ctrl.on,
             Key::Alt => b.alt.on,
             Key::Super => b.logo.on,
+            Key::Mic => b.dictation as u8,
             Key::Kind(i) => (b.page == EMOJI + i) as u8,
             _ => 0,
         };
@@ -311,15 +313,20 @@ impl Look {
         let r = Rect::new(all.x + gx, all.y + gy, all.w - 2 * gx, all.h - 2 * gy);
         s.clear(all, SOLID | c.panel);
         let on = latch > 0 && matches!(key, Key::Ctrl | Key::Alt | Key::Super);
+        let mic = latch > 0 && key == Key::Mic;
         let (face, ink) = match () {
+            _ if mic && latch == Dictation::On as u8 => (Some(c.live), c.on_live),
             _ if on => (Some(c.accent), c.on_accent),
-            _ if pressed => (Some(c.pressed), c.text),
+            _ if pressed || mic => (Some(c.pressed), c.text),
             _ if emoji && latch > 0 => (Some(c.key), c.text),
             _ if above || around || emoji => (None, c.text),
             _ => (Some(c.key), c.text),
         };
         if let Some(face) = face {
-            s.round(r, (8.5 * k).min(r.h as f32 / 2.0), SOLID | face);
+            let d = r.w.min(r.h);
+            let circle = Rect::new(r.x + (r.w - d) / 2, r.y + (r.h - d) / 2, d, d);
+            let r = if mic { circle } else { r };
+            s.round(r, if mic { d as f32 / 2.0 } else { 8.5 * k }.min(r.h as f32 / 2.0), SOLID | face);
         }
         let middle = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
         let language = &LANGUAGES[b.language];
@@ -440,6 +447,7 @@ mod tests {
             b.touch(what, 0, x as f32, y as f32, now, &mut out);
             now += if step % 2 == 0 { 0.5 } else { 0.05 };
             b.tick(now, &mut out);
+            b.dictation = [Dictation::Off, Dictation::On, Dictation::Busy][step / 5 % 3];
             for r in look.draw(&mut s, &b) {
                 let r = r.clip(&s.bounds());
                 for y in r.y..r.y + r.h {

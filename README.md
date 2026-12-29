@@ -34,7 +34,9 @@ next login does.
     languages = en, ru
 
 Themes are `dark`, `light` and `system`, which takes the colours of the theme of Omarchy and follows it when it
-changes. `dictation` is what the microphone runs, in a shell.
+changes. `dictation` is what the microphone runs, in a shell. While tinyasr-dictate or voxtype listens, the microphone is lit
+in the accent of the theme, and grey until the text is there; other programs work too, but nothing shows that they
+listen.
 `languages` are the ones the globe goes through; leave one out and it is gone.
 
 ## Notes

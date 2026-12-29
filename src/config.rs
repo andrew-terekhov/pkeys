@@ -29,6 +29,9 @@ pub struct Colors {
     /// What is chosen, or stays on.
     pub accent: u32,
     pub on_accent: u32,
+    /// Around the microphone while it listens: the accent of a theme, or the keys' colours the other way round.
+    pub live: u32,
+    pub on_live: u32,
 }
 
 const DARK: Colors = Colors {
@@ -40,6 +43,8 @@ const DARK: Colors = Colors {
     dim: 0x8e8e93,
     accent: 0x0a84ff,
     on_accent: 0xffffff,
+    live: 0xffffff,
+    on_live: 0x212121,
 };
 const LIGHT: Colors = Colors {
     panel: 0xd1d3d9,
@@ -50,6 +55,8 @@ const LIGHT: Colors = Colors {
     dim: 0x7c7c80,
     accent: 0x007aff,
     on_accent: 0xffffff,
+    live: 0x000000,
+    on_live: 0xffffff,
 };
 
 fn folder(variable: &str, usual: &str) -> PathBuf {
@@ -142,7 +149,8 @@ fn of(text: &str) -> Option<Colors> {
     let (panel, key, pressed, strip) =
         if dark { (back, step(0.17), step(0.38), step(0.27)) } else { (step(0.15), back, step(0.32), back) };
     let on_accent = if light(accent) > 1400 { 0x000000 } else { 0xffffff };
-    Some(Colors { panel, key, pressed, strip, text: front, dim: step(0.55), accent, on_accent })
+    let (dim, live, on_live) = (step(0.55), accent, on_accent);
+    Some(Colors { panel, key, pressed, strip, text: front, dim, accent, on_accent, live, on_live })
 }
 
 #[cfg(test)]

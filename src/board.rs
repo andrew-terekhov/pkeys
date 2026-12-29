@@ -2,6 +2,7 @@
 //! The keys: where they are, and what fingers do to them. From `src/launcher/keys.rs` of pShell, with a Russian
 //! layout. It knows nothing of the screen or of who gets what is typed.
 
+use crate::dictation::Dictation;
 use crate::{emoji, keymap};
 use pshell_kit::draw::surface::Rect;
 
@@ -200,6 +201,7 @@ pub struct Board {
     pub alt: Latch,
     pub logo: Latch,
     pub page: usize,
+    pub dictation: Dictation,
     down: Vec<Finger>,
     held: Option<(i32, usize, f64)>,
     pub alts: Option<Alts>,

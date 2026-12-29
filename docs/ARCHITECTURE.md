@@ -1,7 +1,7 @@
 # How pkeys works
 
 One process, one thread, one loop in `src/main.rs`. It waits for the compositor, for its own socket and for a few
-files, and does nothing in between: no timer runs while no key is held and nothing moves.
+files, and does nothing in between: no timer runs while no key is held, nothing moves and nobody dictates.
 
     finger ──> main ──> board ──> main ──> keymap ──> virtual keyboard ──> the app
                           │
@@ -18,6 +18,7 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 | `look.rs` | Draws the keys that look different from before |
 | `screen.rs` | The buffers shared with the compositor |
 | `config.rs` | The settings, the themes, the colours of Omarchy |
+| `dictation.rs` | Whether something is being dictated, for the light on the microphone |
 | `buzz.rs` | Vibration, by feedbackd |
 | `policy.rs` | When the keyboard opens and closes by itself |
 | `place.rs` | Taking the place of the stock keyboard |
@@ -109,6 +110,7 @@ starts pkeys again if it dies, and after five quick failures brings the stock ke
     bench/run.sh [APP...]    types into foot, xterm, GTK 3, Qt 6 and Firefox in a labwc without a screen
     bench/turn.sh            rotation, other scales, quick hiding and showing
     bench/themes.sh          every theme, and changing it while the keyboard is up
+    bench/dictation.sh       the light on the microphone, in each theme
     bench/desktop.sh BINARY  on the phone: opening, closing and the commands of the desktop
     bench/enable.sh BINARY   on the phone: enabling, removing the program, disabling
     bench/phone.sh BINARY    on the phone: times and memory, beside the stock keyboard

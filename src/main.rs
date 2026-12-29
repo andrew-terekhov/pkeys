@@ -4,6 +4,7 @@
 mod board;
 mod buzz;
 mod config;
+mod dictation;
 mod emoji;
 mod keymap;
 mod look;
@@ -101,6 +102,9 @@ struct App {
     /// Only when it is the keyboard of the desktop.
     place: Option<Place>,
     policy: Policy,
+    dictation: dictation::Watch,
+    /// When to ask again whether it still listens.
+    ask: Option<f64>,
     config: Config,
     look: Look,
     board: Board,
@@ -132,6 +136,14 @@ impl App {
         }
     }
 
+    /// Shows on the microphone whether something is being dictated.
+    fn listen(&mut self) {
+        let state = self.dictation.state();
+        self.board.changed |= state != self.board.dictation;
+        self.board.dictation = state;
+        self.ask = (state != dictation::Dictation::Off).then(|| clock() + dictation::AGAIN);
+    }
+
     fn up(&self) -> bool {
         self.role.is_some() && self.away.to == 0.0
     }
@@ -151,6 +163,7 @@ impl App {
 
     fn show(&mut self) {
         self.choose();
+        self.listen();
         if let Some(p) = &mut self.place {
             p.up(true);
         }
@@ -409,7 +422,8 @@ impl App {
     /// Milliseconds until something has to happen by itself.
     fn sleep(&self, now: f64) -> i32 {
         let stuck = (self.away.moving()).then_some(self.waiting).flatten().map(|t| t + 0.26);
-        let next = self.board.next().into_iter().chain(self.policy.next()).chain(stuck).min_by(f64::total_cmp);
+        let next =
+            self.board.next().into_iter().chain(self.policy.next()).chain(stuck).chain(self.ask).min_by(f64::total_cmp);
         next.map_or(-1, |t| ((t - now) * 1000.0).ceil().max(0.0) as i32)
     }
 }
@@ -634,7 +648,7 @@ fn watch() -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
-fn run(socket: UnixDatagram, shown: bool, place: Option<Place>) -> Result<(), String> {
+fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dictation::Watch) -> Result<(), String> {
     let text = |e: &dyn std::fmt::Display| e.to_string();
     let conn = Connection::connect_to_env().map_err(|e| text(&e))?;
     let (globals, mut queue) = registry_queue_init::<App>(&conn).map_err(|e| text(&e))?;
@@ -679,6 +693,8 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>) -> Result<(), St
         config,
         place,
         policy: Policy::default(),
+        dictation,
+        ask: None,
         board,
         away: Spring::new(1.0, 22.0, 0.002),
         sunk: 0,
@@ -710,6 +726,13 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>) -> Result<(), St
         app.send();
         let d = app.policy.tick(app.up(), now);
         app.follow(d);
+        if app.ask.is_some_and(|t| now >= t) {
+            app.ask = None;
+            // Hidden, it asks when it is shown.
+            if app.up() {
+                app.listen();
+            }
+        }
         // The session may set its scale only after this has started.
         if app.role.is_none() && app.board.k != app.scale as f32 {
             app.warm()?;
@@ -722,10 +745,17 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>) -> Result<(), St
         let on = |fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
         let (words, files) = app.place.as_ref().map_or((-1, -1), |p| (p.socket.as_raw_fd(), p.fd()));
         // The kernel leaves out what is -1.
-        let fds = [read.connection_fd().as_raw_fd(), socket.as_raw_fd(), themes.as_raw_fd(), words, files];
+        let fds = [
+            read.connection_fd().as_raw_fd(),
+            socket.as_raw_fd(),
+            themes.as_raw_fd(),
+            words,
+            files,
+            app.dictation.fd(),
+        ];
         let mut all = fds.map(on);
-        // SAFETY: a list of five.
-        unsafe { libc::poll(all.as_mut_ptr(), 5, app.sleep(clock())) };
+        // SAFETY: a list of six.
+        unsafe { libc::poll(all.as_mut_ptr(), 6, app.sleep(clock())) };
         if all[0].revents != 0 {
             idle(read.read().map(|_| ()))?;
         } else {
@@ -734,6 +764,12 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>) -> Result<(), St
         if all[2].revents != 0 {
             while themes.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {}
             app.choose();
+        }
+        if all[5].revents != 0 {
+            app.dictation.heard();
+            if app.up() {
+                app.listen();
+            }
         }
         let mut word = [0; 80];
         while let Ok(n) = socket.recv(&mut word) {
@@ -765,7 +801,8 @@ fn main() {
             let socket = UnixDatagram::bind(&path).and_then(|s| s.set_nonblocking(true).map(|_| s));
             let r = socket.map_err(|e| format!("{}: {e}", path.display())).and_then(|s| {
                 let place = (word == "--desktop").then(|| Place::take(&dir)).transpose();
-                run(s, word.is_empty(), place.map_err(|e| format!("the desktop's own keyboard: {e}"))?)
+                let place = place.map_err(|e| format!("the desktop's own keyboard: {e}"))?;
+                run(s, word.is_empty(), place, dictation::Watch::new(&dir).map_err(|e| e.to_string())?)
             });
             let _ = std::fs::remove_file(&path);
             r
