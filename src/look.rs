@@ -431,6 +431,7 @@ mod tests {
     fn parts_add_up_to_the_whole() {
         let (w, h) = (828, 632);
         let mut b = Board::default();
+        b.choose(&["en", "ru"].map(String::from));
         b.fit((w, h), 2.0, Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 });
         let colors = Config { theme: "dark".into(), dictation: String::new(), languages: vec![] }.colors();
         let (mut look, mut fresh) = (Look::new(colors), Look::new(colors));
