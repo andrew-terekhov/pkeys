@@ -11,6 +11,7 @@ mod look;
 mod place;
 mod policy;
 mod screen;
+mod sound;
 
 use board::{Board, Shape, Touch, Typed};
 use buzz::Buzz;
@@ -61,6 +62,11 @@ fn height(w: i32) -> i32 {
     shape(w).height()
 }
 
+/// For so many seconds after the microphone was pressed, or a dictation program did something, its state is asked for
+/// this often: the sound and the light should come at once.
+const SOON: f64 = 2.0;
+const OFTEN: f64 = 0.05;
+
 /// Seconds on the clock that the compositor's events use as well.
 fn clock() -> f64 {
     let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -105,6 +111,8 @@ struct App {
     dictation: dictation::Watch,
     /// When to ask again whether it still listens.
     ask: Option<f64>,
+    /// Until when to ask more often.
+    soon: f64,
     config: Config,
     look: Look,
     board: Board,
@@ -136,12 +144,28 @@ impl App {
         }
     }
 
-    /// Shows on the microphone whether something is being dictated.
-    fn listen(&mut self) {
+    /// Shows on the microphone whether something is being dictated, and lets it be heard, unless it was only `found`.
+    fn listen(&mut self, found: bool) {
         let state = self.dictation.state();
-        self.board.changed |= state != self.board.dictation;
-        self.board.dictation = state;
-        self.ask = (state != dictation::Dictation::Off).then(|| clock() + dictation::AGAIN);
+        let was = std::mem::replace(&mut self.board.dictation, state);
+        if self.config.sounds
+            && let Some(s) = sound::due(was, state, found)
+        {
+            s.play();
+        }
+        if state != was {
+            self.board.changed = true;
+            self.soon = 0.0;
+        }
+        let now = clock();
+        let soon = (now < self.soon).then_some(now + OFTEN);
+        self.ask = soon.or((state != dictation::Dictation::Off).then_some(now + dictation::AGAIN));
+    }
+
+    /// Something is about to change.
+    fn listen_closely(&mut self) {
+        self.soon = clock() + SOON;
+        self.listen(false);
     }
 
     fn up(&self) -> bool {
@@ -163,7 +187,8 @@ impl App {
 
     fn show(&mut self) {
         self.choose();
-        self.listen();
+        // Shown already, it may be the first to see a change.
+        self.listen(!self.up());
         if let Some(p) = &mut self.place {
             p.up(true);
         }
@@ -277,6 +302,7 @@ impl App {
                 }
                 Typed::Dictate => {
                     self.dictate();
+                    self.listen_closely();
                     None
                 }
             };
@@ -695,6 +721,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         policy: Policy::default(),
         dictation,
         ask: None,
+        soon: 0.0,
         board,
         away: Spring::new(1.0, 22.0, 0.002),
         sunk: 0,
@@ -730,7 +757,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
             app.ask = None;
             // Hidden, it asks when it is shown.
             if app.up() {
-                app.listen();
+                app.listen(false);
             }
         }
         // The session may set its scale only after this has started.
@@ -768,7 +795,8 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         if all[5].revents != 0 {
             app.dictation.heard();
             if app.up() {
-                app.listen();
+                // A program that is just starting may not answer yet.
+                app.listen_closely();
             }
         }
         let mut word = [0; 80];

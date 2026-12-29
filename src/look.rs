@@ -432,7 +432,8 @@ mod tests {
         let (w, h) = (828, 632);
         let mut b = Board::default();
         b.fit((w, h), 2.0, Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 });
-        let colors = Config { theme: "dark".into(), dictation: String::new(), languages: vec![] }.colors();
+        let colors =
+            Config { theme: "dark".into(), dictation: String::new(), sounds: false, languages: vec![] }.colors();
         let (mut look, mut fresh) = (Look::new(colors), Look::new(colors));
         look.warm(&mut b, (w, h)).unwrap();
         fresh.warm(&mut b, (w, h)).unwrap();

@@ -19,6 +19,7 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 | `screen.rs` | The buffers shared with the compositor |
 | `config.rs` | The settings, the themes, the colours of Omarchy |
 | `dictation.rs` | Whether something is being dictated, for the light on the microphone |
+| `sound.rs` | The two notes when dictation starts and stops, by the player of PipeWire |
 | `buzz.rs` | Vibration, by feedbackd |
 | `policy.rs` | When the keyboard opens and closes by itself |
 | `place.rs` | Taking the place of the stock keyboard |
@@ -37,6 +38,12 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 Thumbs land low. All of the bottom strip below `123` therefore belongs to `123`, and its first 12 dp belong to the
 row of the space bar.
 
+The microphone is the one key that must not be hit by accident, so it is less than its place in the row: 22 dp around
+its middle, which is the circle that is drawn and a little more. A touch beside it does nothing, not even buzz: nobody
+aims there, and Enter or Hide by accident would be no better. The 12 dp below Enter are still Enter's. It acts when the
+finger is lifted from it. Sliding off cancels it, and so does a second finger, which makes other keys act. How short
+the touch was doesn't matter: a quick tap is as short as a brush.
+
 Shift, ctrl and alt are for one key, or stay on when pressed twice quickly. Super never stays on, because with some
 letters it closes windows; pressed twice it is Super alone.
 
@@ -53,6 +60,14 @@ app, in terminals and in XWayland. The keymap has four layouts, which is all tha
 
 With ctrl, alt or Super a key is always sent in layout 1, so ctrl with С on the Russian page is the ctrl+C that apps
 know. An emoji must be one character. The red heart gets `U+FE0F` after it to be in colour.
+
+## Dictation
+
+`dictation.rs` says what a dictation program does now. The kernel tells when such a program starts or writes its state;
+while one works it is asked again each 0.25 s, and each 0.05 s for up to 2 s after the microphone was pressed or a
+program showed up. When `App::listen` sees it start or stop, a thread makes the notes, gives them to `pw-cat` as a file
+in memory and waits for its end, so the loop doesn't. What is only found when the keyboard comes up makes no sound,
+and neither does what happens while it is hidden.
 
 ## Drawing
 
