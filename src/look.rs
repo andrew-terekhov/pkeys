@@ -75,9 +75,13 @@ pub struct Look {
     strip: Option<(Rect, usize)>,
 }
 
+/// So many keys may move without all being drawn again.
+const FEW: usize = 8;
+
 const SHIFT: &str = r#"<path d="M12 4 20 12.4H15.8V18.6H8.2V12.4H4Z"/>"#;
 /// The pictures on keys, as lines in a square of 24.
-const ICONS: [(&str, &str); 15] = [
+const ICONS: [(&str, &str); 16] = [
+    ("clear", r#"<path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"/>"#),
     ("shift", SHIFT),
     ("shift on", r#"<path fill="white" d="M12 4 20 12.4H15.8V18.6H8.2V12.4H4Z"/>"#),
     ("caps", r#"<path fill="white" d="M12 2.5 20 10.9H15.8V16H8.2V10.9H4Z"/><path d="M8.2 20.5H15.8"/>"#),
@@ -189,6 +193,10 @@ impl Look {
                 }
             }
         });
+        // The only key that is there with words alone.
+        let (all, key) = (Rect::new(0, 0, w, h), Key::Clear);
+        let f = Face { all, key, letter: None, pressed: false, latch: 0, page: 0, language: 0, turn: 0 };
+        self.key(&mut s, b, f);
         self.warm = b.k;
         self.let_go();
         Ok(())
@@ -281,30 +289,36 @@ impl Look {
         }
         let faces: Vec<Face> = (0..b.keys.len()).map(|i| self.face(b, i)).collect();
         let strip = b.alts.as_ref().map(|a| (Self::around(a, b.k).clip(&s.bounds()), a.pick));
-        let same = |(a, b): (&Face, &Face)| a.all == b.all;
-        if faces.len() != self.faces.len() || !faces.iter().zip(&self.faces).all(same) {
+        // Keys that aren't where they were: with a few, only their places are drawn, as when words take a row.
+        let stays = |i: usize| faces.get(i).map(|f| f.all) == self.faces.get(i).map(|f| f.all);
+        let gone: Vec<usize> = (0..faces.len().max(self.faces.len())).filter(|i| !stays(*i)).collect();
+        if gone.len() > FEW {
             self.faces.clear();
             self.strip = None;
         }
         let whole = self.faces.is_empty();
+        let meets = |a: &Rect, r: &Rect| !a.clip(r).empty();
         let mut out = vec![];
         if whole {
             s.clear(s.bounds(), SOLID | self.colors.panel);
             out.push(s.bounds());
         }
-        let moved = strip != self.strip;
-        let mut under = vec![];
+        let mut under: Vec<Rect> = gone.iter().filter_map(|i| self.faces.get(*i)).map(|f| f.all).collect();
+        under.iter().for_each(|r| s.clear(*r, SOLID | self.colors.panel));
+        // Drawn over itself its edge would be darker, so it is drawn anew where anything below it is.
+        let other = |i: &usize| self.faces.get(*i) != Some(&faces[*i]);
+        let below = |r: &Rect| (0..faces.len()).filter(other).any(|i| meets(&faces[i].all, r));
+        let moved = strip != self.strip || strip.is_some_and(|(r, _)| below(&r) || under.iter().any(|u| meets(u, &r)));
         if moved {
             for (r, _) in [strip, self.strip].into_iter().flatten() {
                 s.clear(r, SOLID | self.colors.panel);
                 under.push(r);
             }
         }
-        let meets = |a: &Rect, r: &Rect| !a.clip(r).empty();
         let mut again = moved;
         for (i, f) in faces.iter().enumerate() {
             let below = under.iter().any(|r| meets(&f.all, r));
-            if whole || below || self.faces[i] != *f {
+            if whole || below || self.faces.get(i) != Some(f) {
                 self.key(s, b, *f);
                 out.push(f.all);
                 again |= strip.is_some_and(|(r, _)| meets(&f.all, &r));
@@ -318,7 +332,7 @@ impl Look {
         if whole { vec![s.bounds()] } else { out }
     }
 
-    /// One of the words above the keys.
+    /// One of the words above the letters.
     fn offer(&mut self, s: &mut Surface, b: &Board, i: usize, all: Rect, pressed: bool) {
         let (k, c) = (b.k, self.colors);
         let px = |v: f32| (v * k).round() as i32;
@@ -349,7 +363,7 @@ impl Look {
         let px = |v: f32| (v * k).round() as i32;
         // What isn't for writing has no face of its own, as long as nothing happens to it.
         let above = matches!(key, Key::Esc | Key::Tab | Key::Ctrl | Key::Alt)
-            || matches!(key, Key::Left | Key::Down | Key::Up | Key::Right);
+            || matches!(key, Key::Left | Key::Down | Key::Up | Key::Right | Key::Clear);
         let around = matches!(key, Key::Globe | Key::Super | Key::Hide | Key::Mic);
         let emoji = b.page >= EMOJI && matches!(key, Key::Char(_) | Key::Kind(_));
         let (gx, gy) = (px(3.0).min(all.w / 12), px(if above { 3.0 } else { all.h as f32 / k / 10.0 }));
@@ -414,6 +428,7 @@ impl Look {
             Key::Down => ("down", 0.0),
             Key::Up => ("up", 0.0),
             Key::Right => ("right", 0.0),
+            Key::Clear => ("clear", 0.0),
             Key::Esc => ("esc", 15.0),
             Key::Tab => ("tab", 15.0),
             Key::Ctrl => ("ctrl", 15.0),
@@ -497,7 +512,7 @@ mod tests {
     }
 
     fn parts_on(w: i32, h: i32) {
-        let (shape, unit, h) = Shape::of(w, Some(h), true);
+        let (shape, unit, h) = Shape::of(w, Some(h));
         let (w, h) = (w * 2, h * 2);
         let mut b = Board::default();
         b.choose(&["en", "ru"].map(String::from));
@@ -514,13 +529,16 @@ mod tests {
             // Not random, but no pattern either.
             n = n.wrapping_mul(1103515245).wrapping_add(12345);
             let (x, y) = ((n >> 8) % w as u32, (n >> 18) % h as u32);
+            // The emoji are hard to hit like that.
+            let smile = b.keys.iter().find(|k| k.1 == Key::Emoji && step % 100 == 50).map(|k| k.0.middle());
+            let (x, y) = smile.unwrap_or((x as f32, y as f32));
             let what = [Touch::Down, Touch::Move, Touch::Move, Touch::Move, Touch::Up][step % 5];
-            b.touch(what, 0, x as f32, y as f32, now, &mut out);
+            b.touch(what, 0, x, y, now, &mut out);
             now += if step % 3 == 0 { 0.5 } else { 0.05 };
             b.tick(now, &mut out);
             b.dictation = [Dictation::Off, Dictation::On, Dictation::Busy][step / 5 % 3];
             let words = ["мир", "Hello", "высокопревосходительство", "it's"].map(String::from);
-            b.set_offers(&words[step / 7 % 4..]);
+            b.set_offers(&words[step / 7 % 5..], now);
             for r in look.draw(&mut s, &b) {
                 let r = r.clip(&s.bounds());
                 for y in r.y..r.y + r.h {

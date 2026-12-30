@@ -132,7 +132,8 @@ The rules, in `policy.rs`:
 - It opens when a field gets the focus within 0.6 s of a touch, or is tapped while it has it. An app that focuses its
   own field opens nothing.
 - Put away, it stays away until the field is tapped.
-- A window that comes back has the keyboard as it was left.
+- A window that comes back has the keyboard as it was left. Then it neither slides in nor out: labwc moves the window with
+  the keyboard in it, and a slide of our own would leave a bare strip in between.
 - Typing on a real keyboard puts it away.
 
 Text input version 1 can't tell a tap on the field from one beside it. Most apps drop the focus on a tap beside it, so
@@ -168,9 +169,10 @@ starts pkeys again if it dies, and after five quick failures brings the stock ke
     bench/themes.sh          every theme, and changing it while the keyboard is up
     bench/dictation.sh       the light on the microphone, in each theme
     bench/desktop.sh BINARY  on the phone: opening, closing and the commands of the desktop
+    bench/flash.sh BINARY    on the phone: records the change from one window to another and back
     bench/enable.sh BINARY   on the phone: enabling, removing the program, disabling
     bench/swipes.sh BINARY   on the phone: reading swipes, processor time, memory, and whether it sleeps
     bench/phone.sh BINARY    on the phone: times and memory, beside the stock keyboard
 
-The last four run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
+The last five run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
 `pkeys-bench` (`docker build -t pkeys-bench bench`).

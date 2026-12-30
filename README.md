@@ -38,6 +38,7 @@ next login does.
     suggestions = on
     swipe = on
     learn = on
+    capitals = on
 
 Themes are `dark`, `light` and `system`, which takes the colours of the theme of Omarchy and follows it when it
 changes.
@@ -45,20 +46,26 @@ changes.
 `sounds` are two soft notes when dictation starts and two lower ones when it stops; `off` silences them.
 `languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY) and `de` (QWERTZ).
 Without this line there is only English, and no globe.
-`suggestions`, `swipe` and `learn` are described below; `off` turns each of them off.
+`suggestions`, `swipe`, `learn` and `capitals` are described below; `off` turns each of them off.
 
 ## Words
 
-While you type, the three likeliest words stand above the keys; a tap writes one. Nothing is ever corrected by itself.
+While you type a word, the three likeliest stand above the letters, in the place of esc, ctrl and the arrows; a tap
+writes one. Nothing is ever corrected by itself. The keys are back when the word is finished, or after × at the right,
+which sends the words away until the next one. In a terminal the keys always stay.
 
 Slide from letter to letter without lifting the finger, and the word is there when you lift it. What else it could have
-been stands above the keys: a tap puts it in its place, and Back takes the whole word away. The space comes by itself
+been stands above the letters: a tap puts it in its place, and Back takes the whole word away. The space comes by itself
 before the next word, but not before a comma. Double letters need nothing special. ъ is written over ь, ё over е.
+
+`capitals` turns Shift on where a sentence starts: in an empty field, on a new line and after `.`, `!` or `?` and a space.
+Press Shift to have a small letter. It does so only in fields for plain text, so not in terminals, addresses and
+passwords, or where the app doesn't say what a field is for.
 
 `learn` remembers the words you write, so that they come sooner, and new ones from the second time on. They stay on
 the phone, in `~/.local/share/pkeys`, one file for each language, which you can read and change. Nothing is learned in a
 terminal, in fields for passwords, numbers and addresses, or where the app doesn't say what a field is for.
-In password fields no words are offered either, but a terminal can't say that it is asked for a password.
+In password fields no words are offered or swiped either.
 
 All of it works without a network. For French and German there are no words yet. [How it works](docs/WORDS.md), with
 where the words come from.

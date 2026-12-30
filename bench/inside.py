@@ -41,7 +41,7 @@ cmd = {'foot': ['foot', 'sh', '-c', 'cat >' + got], 'xterm': ['xterm', '-u8', '-
        'gtk': ['python3', '-c', GTK], 'qt': ['python3', '-c', QT], 'firefox': ['firefox', '--no-remote', 'http://127.0.0.1:8000/']}[app]
 sp.Popen(cmd, stdout=log('app'), stderr=sp.STDOUT); time.sleep(12 if app == 'firefox' else 3)
 if app == 'firefox': ptr_first = True
-os.makedirs('/root/.config/pkeys'); open('/root/.config/pkeys/config', 'w').write('dictation = touch /tmp/said\nlanguages = en, ru\n')
+os.makedirs('/root/.config/pkeys'); open('/root/.config/pkeys/config', 'w').write('dictation = touch /tmp/said\nlanguages = en, ru\ncapitals = %s\n' % ('on' if 'WORDS' in os.environ else 'off'))
 keys = sp.Popen(['/out/pkeys-amd64'], env=dict(os.environ, PKEYS_PROF='1'), stdout=log('pkeys'), stderr=sp.STDOUT); time.sleep(1.5)
 shot = lambda n: sp.run(['grim', f'/out/{app}-{n}.png'])
 top = H - 316 + 44  # of the first row of letters
@@ -88,7 +88,7 @@ if app == 'xterm': want = want.replace('q', 'qz\x08', 1)  # its Back is ^H unles
 if not line: want = want.replace('.!', '.2!')
 g = open(got).read().strip('\n')
 # On the Russian page: Ctrl+U clears a line of a terminal, Ctrl+A chooses all of a field; what follows is all there is.
-press('sym'); state['rows'] = RU; text('аб'); press('ctrl'); press('г' if line else 'ф'); text('да'); press('enter'); time.sleep(.6)
+press('sym'); state['rows'] = RU; text('аб '); time.sleep(.3); press('ctrl'); press('г' if line else 'ф'); text('да'); press('enter'); time.sleep(.6)
 g2 = open(got).read().strip('\n').split('\n')[-1]
 if g2 != 'да': g += ' then ' + repr(g2)
 press('super'); press('ы'); press('super'); press('super'); press('mic'); time.sleep(.3)

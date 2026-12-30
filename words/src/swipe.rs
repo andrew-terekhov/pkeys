@@ -26,6 +26,8 @@ const FEW: usize = 12;
 pub const FEATURES: usize = 9;
 pub type Features = [f32; FEATURES];
 
+/// What a word costs more that is short for something. The weights measure how the finger went, and not this.
+const SHORT: f32 = 3.0;
 /// How much each counts, against one of `cost` of the word. Fitted by bench/fit.py on 11 000 swipes of people.
 const WEIGHTS: Features = [2.350, 7.816, 3.195, 3.232, 1.836, 0.363, 0.956, 0.286, 0.314];
 
@@ -194,7 +196,8 @@ impl Swipe {
             let l = resample(&self.path, &mut ideal);
             let f = self.features(&way, long, &ideal, l, &slow, cost);
             see(i, &f);
-            out.push((i, f.iter().zip(&WEIGHTS).map(|(f, w)| f * w).sum()));
+            let short = if i < list.len() && list.short(i) { SHORT } else { 0.0 };
+            out.push((i, f.iter().zip(&WEIGHTS).map(|(f, w)| f * w).sum::<f32>() + short));
         }
         self.coarse = coarse;
         out.sort_by(|a, b| a.1.total_cmp(&b.1));

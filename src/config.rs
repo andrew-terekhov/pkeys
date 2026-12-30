@@ -20,6 +20,8 @@ pub struct Config {
     pub suggestions: bool,
     pub swipe: bool,
     pub learn: bool,
+    /// Whether a sentence starts with a capital by itself.
+    pub capitals: bool,
     /// The codes of the languages, the first one first; none means English.
     pub languages: Vec<String>,
 }
@@ -132,6 +134,7 @@ impl Config {
             suggestions: on("suggestions"),
             swipe: on("swipe"),
             learn: on("learn"),
+            capitals: on("capitals"),
             languages,
         }
     }
@@ -209,7 +212,7 @@ mod tests {
         assert_eq!(Config::from("theme = pink").theme, "dark");
         assert!(Config::from("").sounds && Config::from("sounds = on").sounds && !Config::from("sounds = off").sounds);
         let c = Config::from("swipe = off\nlearn = off");
-        assert!(c.suggestions && !c.swipe && !c.learn);
+        assert!(c.suggestions && c.capitals && !c.swipe && !c.learn);
         assert_eq!(Config::from("languages = RU, en\n").languages, ["ru", "en"]);
         let c = Config::from("# mine\ntheme=\"system\"\ndictation = my tool --now\n");
         assert_eq!((c.theme.as_str(), c.dictation.as_str()), ("system", "my tool --now"));

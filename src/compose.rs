@@ -71,6 +71,12 @@ pub struct Compose {
     heard: Option<(String, f64)>,
     /// When something was last sent.
     last: f64,
+    /// The app has told of some text in this field, so when it tells of none there is none.
+    tells: bool,
+    /// The person wants no offers for this word.
+    hidden: bool,
+    /// Sentences start with a capital.
+    pub capitals: bool,
     /// Words that are finished, for whoever learns them.
     pub done: Vec<String>,
 }
@@ -96,6 +102,23 @@ fn word(text: &str) -> &str {
         return "";
     }
     text[start..].trim_start_matches(|c: char| !c.is_alphabetic())
+}
+
+/// Whether a sentence starts behind this, which is all there is or the end of it.
+fn starts(text: &str) -> bool {
+    let text = text.trim_end_matches(['«', '„', '“', '"', '(', '¿', '¡']);
+    let end = text.trim_end();
+    if text.is_empty() || text[end.len()..].contains('\n') {
+        return true;
+    }
+    if end.len() == text.len() {
+        return false;
+    }
+    let end = end.trim_end_matches(['»', '”', '"', ')', '\'']);
+    let Some(rest) = end.strip_suffix('.') else { return end.ends_with(['!', '?']) };
+    // "т. д.", "e.g." and initials end no sentence, and three dots may not.
+    let letters = rest.chars().rev().take_while(|c| c.is_alphabetic()).count();
+    letters != 1 && !rest.ends_with('.')
 }
 
 /// What makes one text of the other, where the cursor is behind it.
@@ -133,6 +156,22 @@ impl Compose {
         &self.others
     }
 
+    /// Whether offers are wanted here. In a terminal Tab and the arrows are, in the middle of a word too.
+    pub fn offers(&self) -> bool {
+        self.field != Field::Terminal && !self.hidden
+    }
+
+    /// No offers until the next word.
+    pub fn hide(&mut self) {
+        self.others.clear();
+        self.hidden = true;
+    }
+
+    /// Whether the next letter starts a sentence, where people write some.
+    pub fn sentence(&self) -> bool {
+        self.capitals && self.field == Field::Text && !self.inside && self.before.as_deref().is_some_and(starts)
+    }
+
     /// The same words, written like what is typed.
     pub fn like_typed(&self, words: Vec<String>) -> Vec<String> {
         let typed = self.typing();
@@ -151,6 +190,7 @@ impl Compose {
 
     fn lost(&mut self) {
         self.before = None;
+        self.hidden = false;
         self.leave();
     }
 
@@ -168,6 +208,7 @@ impl Compose {
         self.inside = after.starts_with(in_word);
         let skip = before.chars().count().saturating_sub(MOST);
         self.heard = Some((before.chars().skip(skip).collect(), now));
+        self.tells |= !before.is_empty();
         if self.before.is_none() || now - self.last > LAG {
             self.believe();
         }
@@ -179,6 +220,8 @@ impl Compose {
         match &self.before {
             Some(b) if heard.ends_with(b.as_str()) => self.before = Some(heard.clone()),
             Some(b) if !heard.is_empty() && b.ends_with(heard) => {}
+            // It never says anything.
+            Some(_) if heard.is_empty() && !self.tells => {}
             _ => {
                 self.before = Some(heard.clone());
                 self.leave();
@@ -226,6 +269,7 @@ impl Compose {
         self.settle(now);
         if !in_word(c) || self.owed {
             self.finish();
+            self.hidden = false;
         }
         self.paid = self.owed && (c.is_alphanumeric() || matches!(c, '(' | '«' | '„' | '“' | '#'));
         if self.paid {
@@ -249,6 +293,7 @@ impl Compose {
         self.owed = swiped.is_some_and(|s| s.starts_with(' '));
         self.take(much);
         self.counted = self.owed;
+        self.hidden &= !self.typing().is_empty();
         out.extend((0..much).map(|_| Out::Back));
     }
 
@@ -261,7 +306,9 @@ impl Compose {
                     self.finish();
                 }
                 self.leave();
-                self.before = Some(String::new());
+                self.hidden = false;
+                // After Esc or Tab a word may start, but nobody knows that a sentence does.
+                self.before = Some(if code == keymap::ENTER { "\n" } else { " " }.into());
             }
             _ => self.lost(),
         }
@@ -283,7 +330,14 @@ impl Compose {
         self.finish();
         let follows = |c: char| c.is_alphanumeric() || ".,!?:;)]}»”…%".contains(c);
         let space = self.field != Field::Address && self.before.as_ref().is_some_and(|b| b.ends_with(follows));
+        // Shift wasn't on yet: that a space comes was only known now.
+        let shift = if space && shift == 0 && self.capitals && self.field == Field::Text {
+            starts(&(self.before.clone().unwrap_or_default() + " ")) as u8
+        } else {
+            shift
+        };
         let new = if space { " " } else { "" }.to_string() + &cased(first, shift);
+        self.hidden = false;
         change(&letter, &new, out);
         self.put(&new);
         // That space goes with the word too.
@@ -297,13 +351,7 @@ impl Compose {
     pub fn choose(&mut self, offer: &str, now: f64, out: &mut Vec<Out>) {
         self.settle(now);
         let (old, new) = match &self.swiped {
-            Some(s) => {
-                let was = s.trim_start().to_string();
-                let new = s[..s.len() - was.len()].to_string() + offer;
-                // What was there is an offer now.
-                self.others.iter_mut().filter(|o| *o == offer).for_each(|o| o.clone_from(&was));
-                (s.clone(), new)
-            }
+            Some(s) => (s.clone(), s[..s.len() - s.trim_start().len()].to_string() + offer),
             None => (self.typing().to_string(), offer.to_string()),
         };
         if old.is_empty() {
@@ -312,6 +360,9 @@ impl Compose {
         change(&old, &new, out);
         self.take(old.chars().count());
         self.put(&new);
+        // It is decided: Esc and the arrows have their place back.
+        self.others.clear();
+        self.hidden = true;
         self.swiped = self.swiped.is_some().then_some(new);
         self.owed = self.field != Field::Address;
     }
@@ -327,6 +378,7 @@ mod tests {
         fn new(field: Field) -> App {
             let mut a = App(Compose::default(), String::new(), 1.0);
             a.0.enter(field);
+            a.0.capitals = true;
             a
         }
         fn run(&mut self, act: impl FnOnce(&mut Compose, f64, &mut Vec<Out>)) -> &mut App {
@@ -401,8 +453,15 @@ mod tests {
         a.text("the ").swipe('t', "then them they");
         assert_eq!(a.0.others(), ["them", "they"]);
         a.choose("them").is("the them");
-        assert_eq!(a.0.others(), ["then", "they"]);
-        a.choose("then").is("the then").swipe('m', "man").is("the then man").back().is("the then");
+        assert!(a.0.others().is_empty(), "it is decided");
+        a.back()
+            .is("the ")
+            .swipe('t', "then them")
+            .is("the then")
+            .swipe('m', "man")
+            .is("the then man")
+            .back()
+            .is("the then");
         a.swipe('w', "we").is("the then we");
         assert_eq!(a.0.done, ["the", "then"], "each once");
         a.text(" ").back().is("the then we").back().is("the then w");
@@ -462,6 +521,62 @@ mod tests {
         a.0.heard(Some(("", "")), a.2 + 1.3);
         a.2 += 2.0;
         assert_eq!(a.text("t").0.typing(), "t");
+    }
+
+    #[test]
+    fn where_a_sentence_starts() {
+        for t in ["", "Hi. ", "Hi! ", "Да?  ", "«", "Hi. (", "он ушёл.» ", "one\n", "one\n  ", "In 2026. "] {
+            assert!(starts(t), "{t:?}");
+        }
+        for t in ["Hi", "Hi ", "Hi.", "pkeys.or", "и т. д. ", "e.g. ", "ну... ", "a, ", "a (", "a \"", " "] {
+            assert!(!starts(t), "{t:?}");
+        }
+        let mut a = App::new(Field::Text);
+        assert!(a.0.sentence() && !a.text("Hi").0.sentence() && a.text("! ").0.sentence());
+        assert!(!a.text("x").0.sentence() && a.back().0.sentence());
+        a.0.key(keymap::TAB, a.2);
+        assert!(!a.0.sentence());
+        a.0.key(keymap::ENTER, a.2);
+        assert!(a.0.sentence());
+        a.0.moved();
+        assert!(!a.0.sentence(), "nobody knows");
+        for f in [Field::Unknown, Field::Terminal, Field::Secret, Field::Address] {
+            assert!(!App::new(f).0.sentence(), "{f:?}");
+        }
+        // The space, and with it the start, comes only with the swipe.
+        let mut a = App::new(Field::Text);
+        a.swipe('h', "hello").text(".").swipe('y', "you yes").is("hello. You");
+        assert_eq!(a.0.others(), ["Yes"]);
+        a.0.capitals = false;
+        a.text(".").swipe('y', "yes").is("hello. You. yes");
+    }
+
+    #[test]
+    fn an_app_that_tells_nothing_is_not_believed() {
+        let mut a = App::new(Field::Text);
+        a.text("hello");
+        a.0.heard(Some(("", "")), a.2 + 0.1);
+        a.2 += 2.0;
+        assert_eq!(a.text("s").0.typing(), "hellos");
+        // One that told of some text before means it: the message was sent.
+        a.0.heard(Some(("hellos", "")), a.2 + 0.1);
+        a.0.heard(Some(("", "")), a.2 + 1.0);
+        assert!(a.0.sentence());
+    }
+
+    #[test]
+    fn offers_can_be_sent_away() {
+        let mut a = App::new(Field::Text);
+        assert!(a.text("hel").0.offers());
+        a.0.hide();
+        assert!(!a.text("lo").0.offers() && a.text(" w").0.offers(), "until the next word");
+        a.0.hide();
+        assert!(a.back().0.offers());
+        a.swipe('t', "then them");
+        a.0.hide();
+        assert!(a.0.others().is_empty() && a.text("m").0.offers());
+        a.back().back().is("hello then");
+        assert!(!App::new(Field::Terminal).0.offers());
     }
 
     #[test]

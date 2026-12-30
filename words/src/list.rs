@@ -142,6 +142,18 @@ impl List {
         self.key(i).iter().filter_map(|k| self.letters.get(*k as usize)).collect()
     }
 
+    /// Whether it is short for something, or a tiny name: MDT, NY, Mr. People rarely swipe those.
+    pub fn short(&self, i: usize) -> bool {
+        let long = self.key(i).len();
+        // Most words are written like their keys, and need no other look.
+        if long < 2 || self.numbers(&self.odd).binary_search(&(i as u32)).is_err() {
+            return false;
+        }
+        let word = self.word(i);
+        let large = word.chars().filter(|c| c.is_uppercase()).count();
+        !word.contains('\'') && (large > 1 && !word.contains('-') || large == 1 && long < 3)
+    }
+
     /// The words that start with these keys. They are next to each other.
     pub fn starting(&self, key: &[u8]) -> Range<usize> {
         let first = |past: &dyn Fn(&[u8]) -> bool| {

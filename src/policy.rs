@@ -20,6 +20,9 @@ const WINDOWS: usize = 32;
 pub enum Do {
     Show,
     Hide,
+    /// The same, together with the window it is up in: the compositor moves that one, and shows the keys as a part of it.
+    Come,
+    Go,
 }
 
 #[derive(Default)]
@@ -102,7 +105,7 @@ impl Policy {
                 match was {
                     // A newer one asks by itself where the finger was on the field.
                     Some(open) if version > 1 || !touched => {
-                        return if open { self.open(up) } else { self.close(up) };
+                        return if open { self.open(up).map(|_| Do::Come) } else { self.close(up) };
                     }
                     _ if touched => return self.open(up),
                     _ => {}
@@ -148,11 +151,11 @@ impl Policy {
             // A window is moved by its frame: the focus it gets isn't about its field.
             "frame" => self.touched = 0.0,
             // The window it was up in is in front again.
-            "restore" => return self.open(up),
+            "restore" => return self.open(up).map(|_| Do::Come),
             "home" => {
                 self.overview = false;
                 self.close(up);
-                return up.then_some(Do::Hide);
+                return up.then_some(Do::Go);
             }
             _ => {}
         }
@@ -211,7 +214,7 @@ mod tests {
     impl Desk {
         fn done(&mut self, d: Option<Do>) {
             if let Some(d) = d {
-                self.1 = d == Do::Show;
+                self.1 = matches!(d, Do::Show | Do::Come);
             }
         }
         /// Lines, or numbers of milliseconds that pass, or what the person asks after a `!`.
@@ -249,6 +252,15 @@ mod tests {
             let mut d = Desk::default();
             assert!(d.go(&format!("{TAP}, 20, window 1, field on {version}")));
         }
+    }
+
+    #[test]
+    fn with_its_window_it_comes_and_goes_at_once() {
+        let mut p = Policy::default();
+        let mut say = |up, all: &str| all.split(", ").fold(None, |_, l| p.fact(l, up, 1.0));
+        assert_eq!(say(false, "window 1, press, release 60 1, field on 1"), Some(Do::Show), "a tap: it slides in");
+        assert_eq!(say(true, "overview 1, home"), Some(Do::Go));
+        assert_eq!(say(false, "field off, restore"), Some(Do::Come));
     }
 
     #[test]

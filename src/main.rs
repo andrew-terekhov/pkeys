@@ -192,6 +192,14 @@ impl App {
         match d {
             Some(Do::Show) => self.show(),
             Some(Do::Hide) => self.hide(),
+            Some(Do::Come) => {
+                self.show();
+                self.away.jump(0.0);
+            }
+            Some(Do::Go) => {
+                self.hide();
+                self.gone();
+            }
             None => {}
         }
     }
@@ -233,11 +241,6 @@ impl App {
         self.screens.first().map_or(414, |s| s.1)
     }
 
-    /// Whether there are words for any of the languages: the keys mustn't jump when the globe is pressed.
-    fn lists(&self) -> bool {
-        self.board.codes().any(|c| config::list(c).is_some())
-    }
-
     /// The shape for this width, how many dp a unit of it is, and its height.
     fn shape(&self, w: i32) -> (Shape, f32, i32) {
         // Nobody says which output it is on before it is there, but it is as wide as that. One that is as high as this
@@ -246,7 +249,7 @@ impl App {
         let turned = || self.screens.iter().find(|s| s.2 == w).map(|s| s.1);
         // Another panel may take some of the width.
         let any = || self.screens.first().map(|s| s.2);
-        Shape::of(w, same.or_else(turned).or_else(any), self.config.suggestions && self.lists())
+        Shape::of(w, same.or_else(turned).or_else(any))
     }
 
     /// Pixels for one unit of that shape.
@@ -383,6 +386,7 @@ impl App {
                     let word = self.board.offer(i).map(String::from).unwrap_or_default();
                     self.compose.choose(&word, now, &mut out);
                 }
+                Typed::Clear => self.compose.hide(),
                 Typed::Swipe(shift, letter) => self.swiped(shift, letter, now, &mut out),
                 Typed::Hide => self.person("hide"),
                 Typed::Dictate => {
@@ -438,26 +442,28 @@ impl App {
         }
     }
 
-    /// Brings the words above the keys up to date. Whatever was typed is sent already.
+    /// Brings Shift and the words above the letters up to date. Whatever was typed is sent already.
     fn offer(&mut self) {
         if !self.up() {
             return self.compose.done.clear();
         }
+        let now = clock();
+        self.board.sentence(self.compose.sentence());
         self.speak();
         let Some(words) = &mut self.words else {
             self.compose.done.clear();
             self.board.swipes = false;
-            return self.board.set_offers(&[]);
+            return self.board.set_offers(&[], now);
         };
         self.compose.done.drain(..).for_each(|w| words.learn(&w));
         self.board.swipes = self.config.swipe && self.compose.field().takes_words();
-        if self.config.suggestions {
-            let typing = self.compose.typing();
-            if typing.is_empty() {
-                self.board.set_offers(self.compose.others());
-            } else {
-                self.board.set_offers(&self.compose.like_typed(words.complete(typing, OFFERS)));
-            }
+        let typing = self.compose.typing();
+        if !self.config.suggestions || !self.compose.offers() {
+            self.board.set_offers(&[], now);
+        } else if typing.is_empty() {
+            self.board.set_offers(self.compose.others(), now);
+        } else {
+            self.board.set_offers(&self.compose.like_typed(words.complete(typing, OFFERS)), now);
         }
     }
 
@@ -511,6 +517,8 @@ impl App {
             self.compose.enter(kind);
         }
         self.compose.kind(kind);
+        // Some fields want small letters only: names of users, for one.
+        self.compose.capitals = self.config.capitals && self.field.kind.0 & 0x8 == 0;
         if let Some((text, cursor, other)) = self.field.text.take() {
             let around = (cursor == other).then(|| text.split_at_checked(cursor)).flatten();
             self.compose.heard(around, clock());

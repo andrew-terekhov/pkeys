@@ -46,6 +46,9 @@ On 5000 sentences each from Tatoeba, by `words/examples/keys.rs`:
 How much of a text the list has, by its size: Russian 94.2 % with 50 000 words, 96.9 % with 100 000, 98.7 % with
 200 000. English 98.3 % with 50 000 and 98.7 % with all.
 
+They stand in the row of esc, ctrl and the arrows, so that no height is lost, and only while there are any. In the 0.2 s
+after the row has changed a touch on it does nothing: the finger was on its way to what was there before.
+
 ## Swiping
 
 The idea is that of SHARK² (Kristensson and Zhai,
@@ -60,6 +63,9 @@ straight from one to the next, and the word is meant whose way is most like that
    other (time warping), how different their shapes are wherever they are, their directions, the first and the last
    point, the lengths, the cost of the word, and how far from any letter the finger turned or slowed down.
 5. Their weighted sum decides. The weights make the right words likeliest on 10 500 swipes of people: `words/fit.py`.
+
+6. What is short for something, like MDT or NY, costs 3 more. On the swipes below that changes nothing; it keeps them
+   out of the offers.
 
 The ideal ways aren't stored but made from the keys as they are on the screen. So a list works with any layout, size and
 side of the screen, and double letters are nothing special.
@@ -98,6 +104,7 @@ asks for a hundred words and writes down how the finger went. Then, where the so
 
 - **The word before.** With pairs of words from two million sentences of Tatoeba, the first word was right 1 % more
   often, and the first three 0.2 to 0.3 %. It would need another table for each language.
+- **Rare names further down**: no better, and in some cases 0.1 to 0.2 % worse.
 - **How near the finger came to each letter**, and the plain distance between the ways: next to the others they got
   weights near nothing.
 - **32 points in the first comparison**: 1.7 times slower than 12, and no better.
@@ -113,13 +120,17 @@ nothing until the next word begins. Where another input method runs, it does the
 
 After a word that was swiped or chosen, a space is owed. It is written when a word follows, and not when a comma does.
 
-| Field | Offers and swipes | Learns |
-|---|---|---|
-| Text, names | yes | yes |
-| Terminal | yes | no |
-| Web and mail addresses | yes, without spaces | no |
-| Passwords, numbers, dates, or marked as secret | no | no |
-| The app doesn't say | yes | no |
+| Field | Offers | Swipes | Learns | Capitals |
+|---|---|---|---|---|
+| Text, names | yes | yes | yes | yes, unless it asks for small letters |
+| Terminal | no | yes | no | no |
+| Web and mail addresses | yes | yes, without spaces | no | no |
+| Passwords, numbers, dates, or marked as secret | no | no | no | no |
+| The app doesn't say | yes | yes | no | no |
+
+A sentence starts where nothing is before the cursor, on a new line, and after `.`, `!` or `?` with a space. Not after a
+single letter with a dot (`т. д.`, `e.g.`) or three dots. Shift then comes on by itself, once; it doesn't count for the
+arrows, Tab, or with Ctrl.
 
 ## The person's own words
 
@@ -131,9 +142,9 @@ with digits are never learned. The file is written when the keyboard goes away, 
 
 - It doesn't correct what was typed wrong; it only completes.
 - Some names that the spelling dictionaries lack are offered in small letters.
-- A terminal can't tell that it is asked for a password: offers may show there, but nothing is learned.
-- Upright a row of 36 dp is taken from the app. On its side the keys get lower instead, as they may take 58 % of the
-  screen at most.
+- Many fields for names of users and for searching say that they are for plain text, and get a capital.
+- Where the app never tells what is in its field, a field that has just got the focus is taken for empty.
+- Terminals in XWayland don't say that they are, so words take the place of Tab there while one is typed.
 
 ## Making the lists
 

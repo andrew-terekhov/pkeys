@@ -182,6 +182,14 @@ mod tests {
     }
 
     #[test]
+    fn what_is_short_for_something() {
+        let en = words("en");
+        let short = |w| en.list.short(en.list.find(w).unwrap());
+        assert!(["MDT", "NY", "Mr"].into_iter().all(short));
+        assert!(!["met", "I'm", "London", "it's", "I"].into_iter().any(short));
+    }
+
+    #[test]
     fn learns_a_word() {
         let mut en = words("en");
         assert!(en.complete("orchardl", 3).is_empty());
