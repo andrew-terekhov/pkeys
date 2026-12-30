@@ -1,0 +1,9 @@
+[package]
+name = "pkeys-words"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Which word is meant: from its first letters, or from the way of a finger over the keys"
+
+[dependencies]
+libc = "0.2"
