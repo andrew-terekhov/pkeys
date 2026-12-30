@@ -65,6 +65,7 @@ def text(t):
         if c.isupper(): press('shift')
         press(c.lower())
 if app == 'firefox': ptr('tap 100 200')
+if 'WORDS' in os.environ: exec(open('/words.py').read()); sys.exit()
 shot('1-en'); text('Hello qz')
 press('back'); press('globe'); state['rows'] = RU; text('Привет ')
 def hold(c, slide, n=None):

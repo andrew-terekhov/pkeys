@@ -3,6 +3,7 @@
 
 mod board;
 mod buzz;
+mod compose;
 mod config;
 mod dictation;
 mod emoji;
@@ -13,11 +14,13 @@ mod policy;
 mod screen;
 mod sound;
 
-use board::{Board, Shape, Touch, Typed};
+use board::{Board, Key, OFFERS, Shape, Touch, Typed};
 use buzz::Buzz;
+use compose::{Compose, Field, Out};
 use config::Config;
 use keymap::Stroke;
 use look::Look;
+use pkeys_words::Words;
 use place::Place;
 use policy::{Do, Policy};
 use pshell_kit::draw::motion::Spring;
@@ -39,6 +42,7 @@ use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_ma
 use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
+use wayland_protocols_misc::zwp_input_method_v2::client::{zwp_input_method_manager_v2, zwp_input_method_v2};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
@@ -73,6 +77,17 @@ struct Press {
     drawn: f64,
 }
 
+/// What the app says of its field, until it is done saying it.
+#[derive(Default)]
+struct Told {
+    on: bool,
+    /// It was only just entered.
+    new: bool,
+    kind: (u32, u32),
+    /// The text around the cursor, and where the cursor and the other end of what is chosen are in it.
+    text: Option<(String, usize, usize)>,
+}
+
 struct App {
     conn: Connection,
     qh: QueueHandle<App>,
@@ -98,6 +113,13 @@ struct App {
     /// Only when it is the keyboard of the desktop.
     place: Option<Place>,
     policy: Policy,
+    compose: Compose,
+    /// None when the desktop has none, or another program is it.
+    method: Option<zwp_input_method_v2::ZwpInputMethodV2>,
+    field: Told,
+    /// The words of the language that is on, while the keys are shown, and which language that is.
+    words: Option<Words>,
+    speaks: Option<usize>,
     dictation: dictation::Watch,
     /// When to ask again whether it still listens.
     ask: Option<f64>,
@@ -128,6 +150,7 @@ impl App {
     fn choose(&mut self) {
         self.config = Config::read();
         self.board.changed |= self.look.paint(self.config.colors());
+        self.speaks = None;
         if self.board.choose(&self.config.languages) {
             self.look.cool();
             (self.board.k, self.fitted.0) = (0.0, 0);
@@ -184,7 +207,7 @@ impl App {
         }
         self.away.go(0.0, 0.0);
         if self.role.is_some() {
-            return;
+            return self.offer();
         }
         let layer = zwlr_layer_shell_v1::Layer::Overlay;
         let role = self.shell.get_layer_surface(&self.surface, None, layer, NAME.into(), &self.qh, ());
@@ -195,11 +218,21 @@ impl App {
         self.away.go(0.0, 0.0);
         self.size = (0, 0);
         self.ask_height(self.width());
+        if self.compose.field() == Field::Unknown {
+            // Nobody will say what is there: most likely nothing yet.
+            self.compose.enter(Field::Unknown);
+        }
+        self.offer();
     }
 
     /// How wide it will probably be, before the compositor has said so.
     fn width(&self) -> i32 {
         self.screens.first().map_or(414, |s| s.1)
+    }
+
+    /// Whether there are words for any of the languages: the keys mustn't jump when the globe is pressed.
+    fn lists(&self) -> bool {
+        self.board.codes().any(|c| config::list(c).is_some())
     }
 
     /// The shape for this width, how many dp a unit of it is, and its height.
@@ -210,7 +243,7 @@ impl App {
         let turned = || self.screens.iter().find(|s| s.2 == w).map(|s| s.1);
         // Another panel may take some of the width.
         let any = || self.screens.first().map(|s| s.2);
-        Shape::of(w, same.or_else(turned).or_else(any))
+        Shape::of(w, same.or_else(turned).or_else(any), self.config.suggestions && self.lists())
     }
 
     /// Pixels for one unit of that shape.
@@ -248,6 +281,8 @@ impl App {
         }
         (self.waiting, self.size, self.sunk) = (None, (0, 0), 0);
         // Nothing of it stays in memory while it is away.
+        self.keep();
+        (self.words, self.speaks) = (None, None);
         self.screen.resize(1, 1);
         self.look.forget();
         self.board.page = 0;
@@ -264,6 +299,12 @@ impl App {
             "quit" => self.over = true,
             _ => {
                 if let Some(fact) = what.strip_prefix("fact ") {
+                    match fact {
+                        "press" | "key" => self.compose.moved(),
+                        _ if self.method.is_none() && fact.starts_with("field") => self.compose.enter(Field::Unknown),
+                        _ => {}
+                    }
+                    self.offer();
                     let d = self.policy.fact(fact, self.up(), clock());
                     self.follow(d);
                 }
@@ -291,6 +332,7 @@ impl App {
         if what == Touch::Down && self.prof {
             self.press = Some(Press { finger: time, came: now, ..Press::default() });
         }
+        self.board.stamp = time;
         self.board.touch(what, id, x, y, now, &mut self.typed);
         self.urgent |= self.board.changed;
         self.send();
@@ -304,25 +346,44 @@ impl App {
         if self.typed.is_empty() {
             return;
         }
+        let now = clock();
+        let mut out = vec![];
         for t in std::mem::take(&mut self.typed) {
-            let stroke = match t {
-                Typed::Char(c, with) => keymap::stroke(c).map(|s| (s, with)),
-                Typed::Key(code, with) => Some((Stroke { code, shift: false, group: 0 }, with)),
-                Typed::Hide => {
-                    self.person("hide");
-                    None
+            match t {
+                Typed::Char(c, 0) => self.compose.write(c, now, &mut out),
+                Typed::Key(keymap::BACK, 0) => self.compose.back(now, &mut out),
+                Typed::Char(c, with) => {
+                    self.compose.unknown(now);
+                    if let Some(s) = keymap::stroke(c) {
+                        self.stroke(s, with);
+                    }
                 }
+                Typed::Key(code, with) => {
+                    if with == 0 { self.compose.key(code, now) } else { self.compose.unknown(now) }
+                    self.stroke(Stroke { code, shift: false, group: 0 }, with);
+                }
+                Typed::Offer(i) => {
+                    let word = self.board.offer(i).map(String::from).unwrap_or_default();
+                    self.compose.choose(&word, now, &mut out);
+                }
+                Typed::Swipe(shift, letter) => self.swiped(shift, letter, now, &mut out),
+                Typed::Hide => self.person("hide"),
                 Typed::Dictate => {
                     self.dictate();
+                    self.compose.unknown(now);
                     self.listen_closely();
-                    None
                 }
-            };
-            if let Some((s, with)) = stroke {
-                self.stroke(s, with);
             }
-            if matches!(t, Typed::Char(c, _) if emoji::needs_colour(c)) {
-                self.stroke_of(emoji::COLOUR);
+            for o in out.drain(..) {
+                match o {
+                    Out::Back => self.stroke(Stroke { code: keymap::BACK, shift: false, group: 0 }, 0),
+                    Out::Char(c) => {
+                        self.stroke_of(c);
+                        if emoji::needs_colour(c) {
+                            self.stroke_of(emoji::COLOUR);
+                        }
+                    }
+                }
             }
         }
         let _ = self.conn.flush();
@@ -331,6 +392,73 @@ impl App {
         {
             p.sent = clock();
         }
+        self.offer();
+    }
+
+    /// Opens the words of the language that is on now, if they aren't.
+    fn speak(&mut self) {
+        if self.speaks == Some(self.board.language) {
+            return;
+        }
+        self.keep();
+        self.speaks = Some(self.board.language);
+        let code = board::LANGUAGES[self.board.language].code;
+        let wanted = self.config.suggestions || self.config.swipe;
+        let list = if wanted { config::list(code) } else { None };
+        self.words = list.and_then(|l| {
+            let words = Words::open(&l, self.config.learn.then(|| config::own(code)));
+            words.inspect_err(|e| eprintln!("{}: {e}", l.display())).ok()
+        });
+        if let Some(w) = &self.words {
+            w.list().soon();
+        }
+    }
+
+    /// Writes down the words that were learned.
+    fn keep(&mut self) {
+        if let Some(Err(e)) = self.words.as_mut().map(|w| w.own().save()) {
+            eprintln!("the words of the person: {e}");
+        }
+    }
+
+    /// Brings the words above the keys up to date. Whatever was typed is sent already.
+    fn offer(&mut self) {
+        if !self.up() {
+            return self.compose.done.clear();
+        }
+        self.speak();
+        let Some(words) = &mut self.words else {
+            self.compose.done.clear();
+            self.board.swipes = false;
+            return self.board.set_offers(&[]);
+        };
+        self.compose.done.drain(..).for_each(|w| words.learn(&w));
+        self.board.swipes = self.config.swipe && self.compose.field().takes_words();
+        if self.config.suggestions {
+            let typing = self.compose.typing();
+            if typing.is_empty() {
+                self.board.set_offers(self.compose.others());
+            } else {
+                self.board.set_offers(&self.compose.like_typed(words.complete(typing, OFFERS)));
+            }
+        }
+    }
+
+    /// Finds the word that a finger wrote in one go.
+    fn swiped(&mut self, shift: u8, letter: char, now: f64, out: &mut Vec<Out>) {
+        let sent = self.board.behind(Key::Char(letter)).next().is_none();
+        let as_sent = if shift > 0 { letter.to_uppercase().next().unwrap_or(letter) } else { letter };
+        let found = self.words.as_mut().map_or(vec![], |w| {
+            let (places, width) = self.board.places(w.list().letters());
+            w.read(&places, width, &self.board.way, OFFERS + 1)
+        });
+        if self.prof {
+            eprintln!("swipe: {} points, read in {:.2} ms", self.board.way.len(), (clock() - now) * 1000.0);
+        }
+        if found.is_empty() && !sent {
+            self.compose.write(as_sent, now, out);
+        }
+        self.compose.swipe(&found, shift, sent.then_some(as_sent), now, out);
     }
 
     fn stroke_of(&self, c: char) {
@@ -353,6 +481,20 @@ impl App {
         if other {
             self.keys.modifiers(0, 0, 0, 0);
         }
+    }
+
+    /// The app has said all it wanted to say of its field.
+    fn heard(&mut self) {
+        let kind = if self.field.on { Field::of(self.field.kind.0, self.field.kind.1) } else { Field::Unknown };
+        if std::mem::take(&mut self.field.new) {
+            self.compose.enter(kind);
+        }
+        self.compose.kind(kind);
+        if let Some((text, cursor, other)) = self.field.text.take() {
+            let around = (cursor == other).then(|| text.split_at_checked(cursor)).flatten();
+            self.compose.heard(around, clock());
+        }
+        self.offer();
     }
 
     /// Dictation is another program's work; this only starts it, and nothing waits for it.
@@ -645,6 +787,43 @@ impl Dispatch<wp_presentation_feedback::WpPresentationFeedback, Press> for App {
     }
 }
 
+impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for App {
+    fn event(
+        s: &mut App,
+        _: &zwp_input_method_v2::ZwpInputMethodV2,
+        e: zwp_input_method_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        use zwp_input_method_v2::Event;
+        match e {
+            Event::Activate => s.field = Told { on: true, new: true, ..Told::default() },
+            Event::Deactivate => s.field = Told { new: true, ..Told::default() },
+            Event::SurroundingText { text, cursor, anchor } => {
+                s.field.text = Some((text, cursor as usize, anchor as usize));
+            }
+            Event::ContentType { hint, purpose } => {
+                // Values that this version of the protocol doesn't know could mean a secret.
+                let number = |v: WEnum<_>, f: fn(_) -> u32| if let WEnum::Value(v) = v { f(v) } else { 8 };
+                let hint = match hint {
+                    WEnum::Value(h) => h.bits(),
+                    WEnum::Unknown(h) => h,
+                };
+                s.field.kind = (hint, number(purpose, |p| p as u32));
+            }
+            Event::Done => s.heard(),
+            Event::Unavailable => {
+                eprintln!("another input method is there: words are only guessed from what is typed here");
+                if let Some(m) = s.method.take() {
+                    m.destroy();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for App {
     fn event(
         _: &mut App,
@@ -660,6 +839,7 @@ delegate_noop!(App: ignore wl_surface::WlSurface);
 delegate_noop!(App: ignore wp_presentation::WpPresentation);
 delegate_noop!(App: wl_compositor::WlCompositor);
 delegate_noop!(App: zwlr_layer_shell_v1::ZwlrLayerShellV1);
+delegate_noop!(App: zwp_input_method_manager_v2::ZwpInputMethodManagerV2);
 delegate_noop!(App: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1);
 delegate_noop!(App: zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1);
 delegate_noop!(App: zxdg_output_manager_v1::ZxdgOutputManagerV1);
@@ -725,6 +905,10 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
     let maker: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1 = need(&globals, &qh, 1)?;
     let keys = maker.create_virtual_keyboard(&seat, &qh, ());
     give_keymap(&keys).map_err(|e| text(&e))?;
+    let config = Config::read();
+    // It only listens to what the field is and what is written there. Letters go by the virtual keyboard.
+    let method = need::<zwp_input_method_manager_v2::ZwpInputMethodManagerV2>(&globals, &qh, 1).ok();
+    let method = method.filter(|_| config.suggestions || config.swipe).map(|m| m.get_input_method(&seat, &qh, ()));
     let sizes = need::<zxdg_output_manager_v1::ZxdgOutputManagerV1>(&globals, &qh, 3).ok();
     globals.contents().with_list(|l| {
         for g in l.iter().filter(|g| g.interface == "wl_output") {
@@ -743,7 +927,6 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         f.get_fractional_scale(&surface, &qh, ());
     }
     let shm: wl_shm::WlShm = need(&globals, &qh, 1)?;
-    let config = Config::read();
     let mut board = Board::default();
     board.choose(&config.languages);
     let mut app = App {
@@ -764,6 +947,11 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         config,
         place,
         policy: Policy::default(),
+        compose: Compose::default(),
+        method,
+        field: Told::default(),
+        words: None,
+        speaks: None,
         dictation,
         ask: None,
         soon: 0.0,
@@ -857,6 +1045,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
             p.check().unwrap_or_else(|e| eprintln!("the desktop's own keyboard: {e}"));
         }
     }
+    app.keep();
     Ok(())
 }
 

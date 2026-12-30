@@ -4,6 +4,7 @@
 
 use crate::dictation::Dictation;
 use crate::{emoji, keymap};
+use pkeys_words::Point;
 use pshell_kit::draw::surface::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,7 +32,11 @@ pub enum Key {
     Down,
     Up,
     Right,
+    /// One of the words above the keys.
+    Offer(usize),
 }
+/// How many words are offered.
+pub const OFFERS: usize = 3;
 
 impl Key {
     /// The kernel's code, of a key that is the same in every language.
@@ -62,6 +67,10 @@ pub enum Typed {
     Key(u32, u32),
     Hide,
     Dictate,
+    /// One of the offers, by its place.
+    Offer(usize),
+    /// A finger went over several letters: its way is in `way`. With how Shift was, and the letter it started on.
+    Swipe(u8, char),
 }
 
 /// Shift, Ctrl or Alt: pressed once it is for one key, twice until it is pressed again.
@@ -229,6 +238,16 @@ pub struct Alts {
     slid: bool,
 }
 
+/// A finger that may be writing a word in one go.
+struct Swipe {
+    id: i32,
+    /// The letter it started on, and how Shift was then.
+    letter: char,
+    shift: u8,
+    /// It has left that letter far enough.
+    on: bool,
+}
+
 struct Finger {
     id: i32,
     key: usize,
@@ -256,10 +275,24 @@ pub struct Board {
     down: Vec<Finger>,
     held: Option<(i32, usize, f64)>,
     pub alts: Option<Alts>,
+    /// The words above the keys, and how often they have changed.
+    offers: Vec<String>,
+    pub turn: u32,
+    /// Whether words can be swiped now.
+    pub swipes: bool,
+    swipe: Option<Swipe>,
+    /// Where that finger was, or the last one that swiped.
+    pub way: Vec<Point>,
+    /// The time of the touch that comes next, as the compositor has it.
+    pub stamp: u32,
+    /// The time of the first point.
+    since: u32,
     /// Pixels for one unit of the `Shape`, and the size of all of it.
     pub k: f32,
     size: (i32, i32),
     row: i32,
+    /// The height of the words above all others.
+    bar: i32,
     /// The height of the row of Esc, Ctrl and the arrows, above the others.
     extra: i32,
     side: i32,
@@ -274,6 +307,8 @@ pub struct Board {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub row: f32,
+    /// The words above all else; none when it is 0.
+    pub bar: f32,
     /// The row above the letters.
     pub extra: f32,
     /// What stays free at the left and the right.
@@ -293,23 +328,24 @@ const MOST: f32 = 0.58;
 
 impl Shape {
     fn height(&self) -> f32 {
-        TOP + self.extra + 4.0 * self.row + self.strip + self.foot
+        TOP + self.bar + self.extra + 4.0 * self.row + self.strip + self.foot
     }
 
     /// What suits a screen, how many dp one unit is there, and how high that makes it. Where the height of the screen
-    /// isn't known, it is taken for a phone.
-    pub fn of(w: i32, h: Option<i32>) -> (Shape, f32, i32) {
+    /// isn't known, it is taken for a phone. `words` says whether some are offered.
+    pub fn of(w: i32, h: Option<i32>, words: bool) -> (Shape, f32, i32) {
         let tablet = h.is_some_and(|h| w.min(h) >= TABLET);
         let sideways = h.map_or(w > TABLET, |h| w > h);
         let long = h.is_none_or(|h| w as f32 > LONG * h as f32);
+        let bar = if words { 36.0 } else { 0.0 };
         let shape = match (tablet, sideways) {
             // As high as on an iPad: four rows of 264 pt upright and 352 on its side, and a bar above them of 50.
-            (true, false) => Shape { row: 50.0, extra: 38.0, side: 4.0, strip: 0.0, foot: 6.0 },
-            (true, true) => Shape { row: 66.0, extra: 38.0, side: 4.0, strip: 0.0, foot: 6.0 },
+            (true, false) => Shape { row: 50.0, bar, extra: 38.0, side: 4.0, strip: 0.0, foot: 6.0 },
+            (true, true) => Shape { row: 66.0, bar, extra: 38.0, side: 4.0, strip: 0.0, foot: 6.0 },
             (false, true) => {
-                Shape { row: 42.0, extra: 32.0, side: if long { 44.0 } else { 4.0 }, strip: 0.0, foot: 10.0 }
+                Shape { row: 42.0, bar, extra: 32.0, side: if long { 44.0 } else { 4.0 }, strip: 0.0, foot: 10.0 }
             }
-            (false, false) => Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 },
+            (false, false) => Shape { row: 54.0, bar, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 },
         };
         let usual: f32 = if tablet { 1.25 } else { 1.0 };
         let unit = h.map_or(usual, |h| usual.min(MOST * h as f32 / shape.height()));
@@ -326,6 +362,10 @@ const MIC: f32 = 22.0;
 const ROLL: f32 = 8.0;
 /// How wide the first key of that row is, in tenths of all of it.
 const FIRST: f32 = 1.25;
+/// A finger swipes when it is this far from where it came down, in widths of a key, and over another letter.
+const SWIPE: f32 = 0.6;
+/// So many of its last points are drawn.
+const TRAIL: usize = 16;
 
 impl Board {
     fn px(&self, v: f32) -> i32 {
@@ -336,15 +376,20 @@ impl Board {
     pub fn fit(&mut self, size: (i32, i32), k: f32, s: Shape) {
         (self.size, self.k) = (size, k);
         self.side = self.px(s.side);
-        self.extra = self.px(s.extra);
+        (self.bar, self.extra) = (self.px(s.bar), self.px(s.extra));
         self.strip = self.px(s.strip);
-        self.row = (size.1 - self.px(TOP) - self.extra - self.strip - self.px(s.foot)) / 4;
+        self.row = (size.1 - self.px(TOP) - self.bar - self.extra - self.strip - self.px(s.foot)) / 4;
         self.let_all_go();
         self.lay();
     }
 
     fn languages(&self) -> Vec<usize> {
         if self.chosen.is_empty() { vec![0] } else { self.chosen.clone() }
+    }
+
+    /// The codes of those the globe goes through.
+    pub fn codes(&self) -> impl Iterator<Item = &'static str> {
+        self.languages().into_iter().map(|l| LANGUAGES[l].code)
     }
 
     /// Only these languages, by their codes, starting with the first. True when they are others than before.
@@ -363,6 +408,7 @@ impl Board {
         self.down.clear();
         self.held = None;
         self.alts = None;
+        self.swipe = None;
         (self.ctrl, self.alt, self.logo) = Default::default();
         self.changed = true;
     }
@@ -372,15 +418,23 @@ impl Board {
         let wide = (self.size.0 - 2 * side) as f32;
         let globe = self.languages().len() > 1;
         let mut keys = vec![];
-        // `of` is how many letters fill a row. Line -1 is above the letters, 4 below the space bar.
+        let bar = self.bar;
+        // `of` is how many letters fill a row. Line -1 is above the letters, -2 above that, 4 below the space bar.
         let mut put = |line: i32, at: &mut f32, w: f32, of: f32, k: Key| {
             let x = side + (*at * wide / of) as i32;
             *at += w;
             let end = side + (*at * wide / of) as i32;
-            let y = if line < 0 { top } else { top + extra + line * row };
-            let h = [extra, row, strip][(line >= 0) as usize + (line > 3) as usize];
+            let (y, h) = match line {
+                -2 => (top, bar),
+                -1 => (top + bar, extra),
+                _ => (top + bar + extra + line * row, if line > 3 { strip } else { row }),
+            };
             keys.push((Rect::new(x, y, end - x, h), k));
         };
+        let mut at = 0.0;
+        for i in 0..if bar > 0 { OFFERS } else { 0 } {
+            put(-2, &mut at, 1.0, OFFERS as f32, Key::Offer(i));
+        }
         let mut at = 0.0;
         for k in [Key::Esc, Key::Tab, Key::Ctrl, Key::Alt, Key::Left, Key::Down, Key::Up, Key::Right] {
             put(-1, &mut at, 1.0, 8.0, k);
@@ -473,6 +527,47 @@ impl Board {
         own.chars().chain(all.chars().filter(move |c| !own.contains(*c)))
     }
 
+    pub fn offer(&self, i: usize) -> Option<&str> {
+        self.offers.get(i).map(String::as_str)
+    }
+
+    pub fn set_offers(&mut self, words: &[String]) {
+        let words = &words[..words.len().min(OFFERS)];
+        if self.offers != words {
+            self.offers = words.to_vec();
+            self.turn = self.turn.wrapping_add(1);
+            self.changed = true;
+        }
+    }
+
+    /// The end of the way of a finger that swipes.
+    pub fn trail(&self) -> &[Point] {
+        match &self.swipe {
+            Some(s) if s.on => &self.way[self.way.len().saturating_sub(TRAIL)..],
+            _ => &[],
+        }
+    }
+
+    /// The middles of the keys that write these letters, and how wide one is. What is behind a key is there too, and
+    /// what has none is far away.
+    pub fn places(&self, letters: &[char]) -> (Vec<(f32, f32)>, f32) {
+        let all = || self.keys.iter().filter(|k| matches!(k.1, Key::Char(_)));
+        let of = |c: char| all().find(|k| k.1 == Key::Char(c)).or_else(|| all().find(|k| self.behind(k.1).any(|b| b == c)));
+        let width = all().find(|k| k.1 != Key::Char(' ')).map_or(1.0, |k| k.0.w as f32);
+        (letters.iter().map(|c| of(*c).map_or((-1e6, -1e6), |k| k.0.middle())).collect(), width)
+    }
+
+    /// The finger that swiped has left, or another one came: there is a word.
+    fn swiped(&mut self, out: &mut Vec<Typed>) {
+        if let Some(s) = self.swipe.take_if(|s| s.on) {
+            self.down.retain(|d| d.id != s.id);
+            // It is for the whole word. Where the letter was written at once it is used up already.
+            self.shift.take();
+            self.changed = true;
+            out.push(Typed::Swipe(s.shift, s.letter));
+        }
+    }
+
     /// A finger is on a key.
     pub fn has(&self, id: i32) -> bool {
         self.down.iter().any(|d| d.id == id)
@@ -507,12 +602,14 @@ impl Board {
                 if let Some((mic, _)) = self.on_mic() {
                     self.cancel(mic);
                 }
+                self.swiped(out);
+                self.swipe = None;
                 let finger = (x, y);
                 // Between the edge and the first key is still that key.
                 let x = x.clamp(self.side as f32, (self.size.0 - self.side - 1) as f32);
                 let y = y.max(self.px(TOP) as f32);
                 // The globe isn't what was meant close below the space bar, nor anywhere below the key for signs.
-                let strip = (self.px(TOP) + self.extra + 4 * self.row) as f32;
+                let strip = (self.px(TOP) + self.bar + self.extra + 4 * self.row) as f32;
                 let first = self.side as f32 + (self.size.0 - 2 * self.side) as f32 * FIRST / 10.0;
                 let low = y >= strip && y < strip + self.strip as f32 && (y < strip + LOW * self.k || x < first);
                 let y = if low { strip - 1.0 } else { y };
@@ -528,6 +625,9 @@ impl Board {
                 let key = self.keys[i].1;
                 // Beside the microphone is nothing: nobody aims there, and Enter or Hide by accident are no better.
                 if key == Key::Mic && !self.around(i, finger, MIC) {
+                    return;
+                }
+                if matches!(key, Key::Offer(i) if i >= self.offers.len()) {
                     return;
                 }
                 // Two thumbs: the first key counts as soon as the second goes down.
@@ -550,6 +650,17 @@ impl Board {
                 self.down.push(Finger { id, key: i, x: finger.0, done, again, what: None });
                 self.held = hold.then_some((id, i, now + HOLD));
                 self.changed = true;
+                let alone = self.ctrl.on + self.alt.on + self.logo.on == 0;
+                if let Key::Char(letter) = key
+                    && self.swipes
+                    && self.page == 0
+                    && letter.is_alphabetic()
+                    && alone
+                {
+                    self.swipe = Some(Swipe { id, letter, shift: self.shift.on, on: false });
+                    self.way.clear();
+                    self.pass(finger);
+                }
                 if done {
                     self.do_key(i, now, out);
                     // Again it is the same, with the Ctrl that was only for one key.
@@ -564,6 +675,9 @@ impl Board {
                     && !self.around(i, (x, y), MIC + ROLL)
                 {
                     self.cancel(id);
+                }
+                if self.alts.is_none() && self.swipe.as_ref().is_some_and(|s| s.id == id) {
+                    self.pass((x, y));
                 }
                 let roll = ROLL * self.k;
                 let Some(d) = self.down.iter_mut().find(|d| d.id == id) else {
@@ -585,6 +699,10 @@ impl Board {
                 }
             }
             Touch::Up => {
+                if self.swipe.as_ref().is_some_and(|s| s.id == id) {
+                    self.swiped(out);
+                    self.swipe = None;
+                }
                 let Some(n) = self.down.iter().position(|d| d.id == id) else {
                     return;
                 };
@@ -599,6 +717,30 @@ impl Board {
                     self.do_key(d.key, now, out);
                 }
             }
+        }
+    }
+
+    /// The finger that may swipe is here now.
+    fn pass(&mut self, (x, y): (f32, f32)) {
+        if self.way.is_empty() {
+            self.since = self.stamp;
+        }
+        self.way.push(Point { x, y, t: self.stamp.wrapping_sub(self.since) as f32 / 1000.0 });
+        let Some(s) = &self.swipe else { return };
+        let Some(d) = self.down.iter_mut().find(|d| d.id == s.id) else { return };
+        if s.on {
+            self.changed = true;
+            return;
+        }
+        let Some((r, _)) = self.keys.get(d.key) else { return };
+        let from = self.way[0];
+        let over = |r: &Rect| (r.x..r.x + r.w).contains(&(x as i32)) && (r.y..r.y + r.h).contains(&(y as i32));
+        if (x - from.x).hypot(y - from.y) > SWIPE * r.w as f32 && !over(r) {
+            // The key it started on is let go, and what is behind that stays there.
+            (d.key, d.done, d.again) = (usize::MAX, true, f64::MAX);
+            self.held = None;
+            self.swipe.iter_mut().for_each(|s| s.on = true);
+            self.changed = true;
         }
     }
 
@@ -633,6 +775,7 @@ impl Board {
                     self.page = 0;
                 }
             }
+            Key::Offer(i) => out.push(Typed::Offer(i)),
             Key::Hide => out.push(Typed::Hide),
             Key::Mic => out.push(Typed::Dictate),
             Key::Shift if self.page > 0 => self.page = 3 - self.page,
@@ -734,7 +877,7 @@ impl Board {
 mod tests {
     use super::*;
 
-    const PORTRAIT: Shape = Shape { row: 54.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 };
+    const PORTRAIT: Shape = Shape { row: 54.0, bar: 0.0, extra: 38.0, side: 4.0, strip: 46.0, foot: 10.0 };
 
     fn codes(c: &str) -> Vec<String> {
         c.split(' ').map(String::from).collect()
@@ -803,6 +946,90 @@ mod tests {
             }
         });
         assert_eq!(seen, 5 * LANGUAGES.len());
+    }
+
+    /// Goes from key to key in a few steps each, as a finger does.
+    fn slide(h: &mut Hand, over: &str) {
+        let at: Vec<(f32, f32)> = over.chars().map(|c| h.at(Key::Char(c))).collect();
+        h.0.touch(Touch::Down, 0, at[0].0, at[0].1, h.2, &mut h.1);
+        for w in at.windows(2) {
+            for i in 1..=5 {
+                let part = i as f32 / 5.0;
+                (h.0.stamp, h.2) = (h.0.stamp + 16, h.2 + 0.016);
+                let (x, y) = (w[0].0 + (w[1].0 - w[0].0) * part, w[0].1 + (w[1].1 - w[0].1) * part);
+                h.0.touch(Touch::Move, 0, x, y, h.2, &mut h.1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_finger_that_goes_on_swipes() {
+        let up = |h: &mut Hand| h.0.touch(Touch::Up, 0, 0.0, 0.0, h.2, &mut h.1);
+        let mut h = Hand::new();
+        slide(&mut h, "just");
+        up(&mut h);
+        assert_eq!(std::mem::take(&mut h.1), [Typed::Char('j', 0)], "swiping is off");
+        h.0.swipes = true;
+        slide(&mut h, "just");
+        assert!(!h.0.trail().is_empty() && h.0.next().is_none());
+        up(&mut h);
+        assert_eq!(std::mem::take(&mut h.1), [Typed::Char('j', 0), Typed::Swipe(0, 'j')]);
+        assert!(h.0.trail().is_empty() && h.0.way.len() == 16 && h.0.way[15].t > 0.2);
+        // A letter with more behind it isn't written before, and Shift is for the word.
+        h.tap(Key::Shift);
+        slide(&mut h, "our");
+        up(&mut h);
+        assert_eq!((std::mem::take(&mut h.1), h.0.shift.on), (vec![Typed::Swipe(1, 'o')], 0));
+        // Another finger ends it.
+        slide(&mut h, "as");
+        h.go(Touch::Down, 1, Key::Char('j'));
+        up(&mut h);
+        assert_eq!(std::mem::take(&mut h.1), [Typed::Swipe(0, 'a'), Typed::Char('j', 0)]);
+        h.go(Touch::Up, 1, Key::Char('j'));
+        // Neither a thumb that rolls, nor one that holds first, nor with Ctrl, nor on signs.
+        let (x, y) = h.at(Key::Char('k'));
+        for (what, x) in [(Touch::Down, x), (Touch::Move, x + 40.0), (Touch::Up, x)] {
+            h.0.touch(what, 0, x, y, h.2, &mut h.1);
+        }
+        assert_eq!(h.text(), "k");
+        let (x, y) = h.at(Key::Char('a'));
+        h.0.touch(Touch::Down, 0, x, y, h.2, &mut h.1);
+        h.0.tick(h.2 + 0.5, &mut h.1);
+        h.0.touch(Touch::Move, 0, x + 200.0, y, h.2 + 0.6, &mut h.1);
+        up(&mut h);
+        assert_eq!(h.1.len(), 1);
+        assert!(matches!(h.1.pop(), Some(Typed::Char(c, 0)) if c != 'a'));
+        h.tap(Key::Ctrl);
+        slide(&mut h, "cv");
+        up(&mut h);
+        h.tap(Key::Symbols);
+        slide(&mut h, "123");
+        up(&mut h);
+        assert!(h.1.iter().all(|t| !matches!(t, Typed::Swipe(..))), "{:?}", h.1);
+    }
+
+    #[test]
+    fn words_above_the_keys() {
+        let mut h = Hand::new();
+        let row = h.0.keys.iter().find(|k| k.1 == Key::Char('q')).unwrap().0;
+        h.0.fit((828, 704), 2.0, Shape { bar: 36.0, ..PORTRAIT });
+        assert_eq!(h.0.keys.iter().find(|k| k.1 == Key::Char('q')).unwrap().0, Rect { y: row.y + 72, ..row });
+        h.tap(Key::Offer(0));
+        assert!(h.1.is_empty(), "there is none");
+        h.0.set_offers(&["one", "two"].map(String::from));
+        h.tap(Key::Offer(1));
+        h.tap(Key::Offer(2));
+        assert_eq!(h.1, [Typed::Offer(1)]);
+    }
+
+    #[test]
+    fn every_letter_has_a_place() {
+        let mut h = Hand::with("ru");
+        let (at, w) = h.0.places(&['й', 'ъ', 'q', 'ё']);
+        assert_eq!((at[0], w), (h.at(Key::Char('й')), 73.0));
+        assert_eq!((at[1], at[3]), (h.at(Key::Char('ь')), h.at(Key::Char('е'))));
+        assert!(at[2].0 < -1e5);
+        h.0.let_all_go();
     }
 
     #[test]
@@ -926,7 +1153,7 @@ mod tests {
             let mut h = {
                 let mut b = Board::default();
                 b.choose(&codes(language));
-                let (shape, unit, high) = Shape::of(w, Some(h));
+                let (shape, unit, high) = Shape::of(w, Some(h), false);
                 b.fit((w * 2, high * 2), 2.0 * unit, shape);
                 Hand(b, vec![], 10.0)
             };
@@ -1091,7 +1318,7 @@ mod tests {
 
     /// Upright and on its side, each with the globe and without.
     fn every_way(mut see: impl FnMut(&mut Hand, &str)) {
-        let sideways = Shape { row: 42.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 };
+        let sideways = Shape { row: 42.0, bar: 0.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 };
         for codes in [&["en", "ru"][..], &["en"]] {
             for (size, shape) in [((828, 632), PORTRAIT), ((1792, 432), sideways)] {
                 let mut h = Hand::new();
@@ -1207,19 +1434,19 @@ mod tests {
     fn a_shape_for_every_screen() {
         // The phone it was made for, and any phone of which only the width is known.
         for h in [Some(896), None] {
-            assert_eq!(Shape::of(414, h), (PORTRAIT, 1.0, 316));
+            assert_eq!(Shape::of(414, h, false), (PORTRAIT, 1.0, 316));
         }
-        let side = Shape { row: 42.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 };
+        let side = Shape { row: 42.0, bar: 0.0, extra: 32.0, side: 44.0, strip: 0.0, foot: 10.0 };
         for h in [Some(414), None] {
-            assert_eq!(Shape::of(896, h), (side, 1.0, 216));
+            assert_eq!(Shape::of(896, h, false), (side, 1.0, 216));
         }
         // An iPod touch: its keys are beside the space bar when it lies on its side, and it has no notch.
-        assert_eq!(Shape::of(320, Some(568)), (PORTRAIT, 1.0, 316));
-        let (s, _, h) = Shape::of(568, Some(320));
+        assert_eq!(Shape::of(320, Some(568), false), (PORTRAIT, 1.0, 316));
+        let (s, _, h) = Shape::of(568, Some(320), false);
         assert_eq!((s.strip, s.side, h), (0.0, 4.0, 185));
         // iPads: as high as their own keyboard with its bar, 313 and 398.
         for (w, h) in [(744, 1133), (768, 1024), (810, 1080), (820, 1180), (834, 1194), (1024, 1366)] {
-            let (up, side) = (Shape::of(w, Some(h)), Shape::of(h, Some(w)));
+            let (up, side) = (Shape::of(w, Some(h), false), Shape::of(h, Some(w), false));
             assert_eq!((up.1, up.2, side.1, side.2), (1.25, 312, 1.25, 392), "{w} {h}");
         }
     }
@@ -1228,7 +1455,7 @@ mod tests {
     fn no_screen_is_covered_and_no_key_too_small() {
         for w in (320..1500).step_by(10) {
             for h in (320..1500).step_by(10) {
-                let (shape, unit, high) = Shape::of(w, Some(h));
+                let (shape, unit, high) = Shape::of(w, Some(h), false);
                 assert!(high as f32 <= 0.58 * h as f32, "{w} {h}: {high}");
                 assert!(shape.row * unit >= 31.0, "{w} {h}: {}", shape.row * unit);
                 let mut b = Board::default();

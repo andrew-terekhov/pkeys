@@ -8,13 +8,18 @@ use std::path::PathBuf;
 /// `system` takes the colours of the theme of Omarchy.
 pub const THEMES: [&str; 3] = ["dark", "light", "system"];
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
     pub theme: String,
     /// What the microphone runs, in the words of a shell.
     pub dictation: String,
     /// Whether it is heard when dictation starts and stops.
     pub sounds: bool,
+    /// Whether words are offered above the keys, whether a finger can write one in one go, and whether the words that
+    /// the person writes are learned.
+    pub suggestions: bool,
+    pub swipe: bool,
+    pub learn: bool,
     /// The codes of the languages, the first one first; none means English.
     pub languages: Vec<String>,
 }
@@ -68,6 +73,19 @@ fn folder(variable: &str, usual: &str) -> PathBuf {
 fn file() -> PathBuf {
     folder("XDG_CONFIG_HOME", ".config").join("pkeys/config")
 }
+/// The person's own words of a language.
+pub fn own(language: &str) -> PathBuf {
+    folder("XDG_DATA_HOME", ".local/share").join("pkeys").join(format!("{language}.own"))
+}
+/// The word list of a language: beside the program, as in a copy of the source, or where a package puts it.
+pub fn list(language: &str) -> Option<PathBuf> {
+    let name = format!("{language}.words");
+    let me = std::env::current_exe().ok();
+    let near = me.as_ref().and_then(|m| m.parent()).map(|d| d.join("words").join(&name));
+    let set = std::env::var_os("PKEYS_WORDS").map(|d| PathBuf::from(d).join(&name));
+    let all = [set, near, Some(PathBuf::from("/usr/share/pkeys").join(&name))];
+    all.into_iter().flatten().find(|p| p.exists())
+}
 /// Where Omarchy puts the theme that is on. The theme itself is a folder in it, and replaced as a whole.
 pub fn themes() -> PathBuf {
     folder("XDG_STATE_HOME", ".local/state").join("omarchy/current")
@@ -87,10 +105,18 @@ impl Config {
     fn from(text: &str) -> Config {
         let theme = value(text, "theme").filter(|t| THEMES.contains(t)).unwrap_or(THEMES[0]);
         let dictation = value(text, "dictation").unwrap_or("omarchy-dictation toggle");
-        let sounds = value(text, "sounds") != Some("off");
+        let on = |name| value(text, name) != Some("off");
         let words = value(text, "languages").unwrap_or_default().split([',', ' ']);
         let languages = words.filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
-        Config { theme: theme.into(), dictation: dictation.into(), sounds, languages }
+        Config {
+            theme: theme.into(),
+            dictation: dictation.into(),
+            sounds: on("sounds"),
+            suggestions: on("suggestions"),
+            swipe: on("swipe"),
+            learn: on("learn"),
+            languages,
+        }
     }
 
     pub fn read() -> Config {
@@ -165,6 +191,8 @@ mod tests {
         assert_eq!(Config::from("").theme, "dark");
         assert_eq!(Config::from("theme = pink").theme, "dark");
         assert!(Config::from("").sounds && Config::from("sounds = on").sounds && !Config::from("sounds = off").sounds);
+        let c = Config::from("swipe = off\nlearn = off");
+        assert!(c.suggestions && !c.swipe && !c.learn);
         assert_eq!(Config::from("languages = RU, en\n").languages, ["ru", "en"]);
         let c = Config::from("# mine\ntheme=\"system\"\ndictation = my tool --now\n");
         assert_eq!((c.theme.as_str(), c.dictation.as_str()), ("system", "my tool --now"));

@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# ptr.py W H "tap X Y" "hold X Y MS" "down X Y" "move X Y" "up" "wait MS" ...: a virtual pointer, for a test compositor
+# ptr.py W H "tap X Y" "hold X Y MS" "down X Y" "move X Y" "up" "way MS X Y X Y ..." "wait MS" ...: a virtual pointer, for a test compositor
 # only: refuses the desktop's own socket. Prints CLOCK_REALTIME at each press.
 import os, socket, struct, sys, time
 d, n = os.environ['XDG_RUNTIME_DIR'], os.environ['WAYLAND_DISPLAY']
@@ -26,9 +26,20 @@ def at(x, y): m(5, 1, now(), round(float(x) * 10), round(float(y) * 10), W * 10,
 def button(v):
     if v: print('press %.6f' % time.time())
     m(5, 2, now(), 0x110, v); m(5, 4)
+def way(ms, *p):  # from key to key as a finger goes: slower at each, and rounding the corners
+    p = [(float(x), float(y)) for x, y in zip(p[::2], p[1::2])]; n = max(int(float(ms) / 16), 4); s = []
+    for i in range(n * 4 + 1):
+        t = i / (n * 4) * (len(p) - 1); j = min(int(t), len(p) - 2); t -= j; t = t * t * (3 - 2 * t)
+        s.append(tuple(a + (b - a) * t for a, b in zip(p[j], p[j + 1])))
+    at(*s[0]); time.sleep(.02); button(1)
+    for i in range(1, n + 1):
+        k = s[max(0, i * 4 - 3):i * 4 + 3] if i < n else [s[-1]]
+        time.sleep(.016); at(*(sum(v) / len(k) for v in zip(*k)))
+    time.sleep(.016); button(0); time.sleep(.04)
 for c in sys.argv[3:]:
     w, *a = c.split()
     if w == 'run': __import__('subprocess').run(a)
+    if w == 'way': way(*a)
     if w == 'wait': time.sleep(float(a[0]) / 1000)
     if w in ('tap', 'hold', 'down', 'move'): at(*a[:2])
     if w in ('tap', 'hold', 'down'): time.sleep(.02); button(1)
