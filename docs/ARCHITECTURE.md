@@ -44,8 +44,9 @@ both.
 
 - **When the finger goes down**: letters with nothing behind them, esc, tab, Back and the arrows. The last two
   repeat while held.
+- **Both**: `123` shows the signs when the finger goes down, and what it has slid to is written when it goes up.
 - **When it goes up**: letters with something behind them, since holding for 0.4 s opens the strip above, and keys
-  that change the keyboard: Shift, ctrl, alt, Super, the globe, `123`, Enter. A second finger going down also makes
+  that change the keyboard: Shift, ctrl, alt, Super, the globe, `ABC`, Enter. A second finger going down also makes
   them act, so two thumbs keep their order.
 
 The strip opens with its first letter lit, right over the finger, and the others go on to the right. Where they don't

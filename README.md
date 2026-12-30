@@ -48,6 +48,8 @@ changes.
 Without this line there is only English, and no globe.
 `suggestions`, `swipe`, `learn` and `capitals` are described below; `off` turns each of them off.
 
+Touch `123` and slide to a sign without lifting the finger: it is written when you lift it, and the letters are back.
+
 ## Words
 
 While you type a word, the three likeliest stand above the letters, in the place of esc, ctrl and the arrows; a tap

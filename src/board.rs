@@ -296,6 +296,8 @@ pub struct Board {
     /// Whether words can be swiped now.
     pub swipes: bool,
     swipe: Option<Swipe>,
+    /// The finger that came down on the key for signs, and may slide to one of them.
+    slide: Option<i32>,
     /// Where that finger was, or the last one that swiped.
     pub way: Vec<Point>,
     /// The time of the touch that comes next, as the compositor has it.
@@ -417,7 +419,7 @@ impl Board {
         self.down.clear();
         self.held = None;
         self.alts = None;
-        self.swipe = None;
+        (self.swipe, self.slide) = (None, None);
         (self.ctrl, self.alt, self.logo) = Default::default();
         self.changed = true;
     }
@@ -643,7 +645,7 @@ impl Board {
                     self.cancel(mic);
                 }
                 self.swiped(out);
-                self.swipe = None;
+                (self.swipe, self.slide) = (None, None);
                 let finger = (x, y);
                 // Between the edge and the first key is still that key.
                 let x = x.clamp(self.side as f32, (self.size.0 - self.side - 1) as f32);
@@ -682,6 +684,14 @@ impl Board {
                         self.changed = true;
                         return self.touch(what, id, x, y, now, out);
                     }
+                }
+                // The signs are there at once, for the finger to slide to one.
+                if key == Key::Symbols && self.page == 0 {
+                    self.do_key(i, now, out);
+                    let key = self.keys.iter().position(|k| k.1 == Key::Symbols).unwrap_or(usize::MAX);
+                    self.down.push(Finger { id, key, x: finger.0, done: true, again: f64::MAX, what: None });
+                    (self.slide, self.changed) = (Some(id), true);
+                    return;
                 }
                 // What has nothing behind it needn't wait for the finger to leave.
                 let hold = self.behind(key).next().is_some();
@@ -722,6 +732,16 @@ impl Board {
                 if self.alts.is_none() && self.swipe.as_ref().is_some_and(|s| s.id == id) {
                     self.pass((x, y));
                 }
+                if self.slide == Some(id) {
+                    let x = x.clamp(self.side as f32, (self.size.0 - self.side - 1) as f32) as i32;
+                    let over = |r: &Rect| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&(y as i32));
+                    let on = |k: &(Rect, Key)| matches!(k.1, Key::Char(_) | Key::Symbols) && over(&k.0);
+                    let key = self.keys.iter().position(on).unwrap_or(usize::MAX);
+                    if let Some(d) = self.down.iter_mut().find(|d| d.id == id && d.key != key) {
+                        (d.key, self.changed) = (key, true);
+                    }
+                    return;
+                }
                 let roll = ROLL * self.k;
                 let Some(d) = self.down.iter_mut().find(|d| d.id == id) else {
                     return;
@@ -751,6 +771,15 @@ impl Board {
                 };
                 let d = self.down.remove(n);
                 self.changed = true;
+                if self.slide.take_if(|s| *s == id).is_some() {
+                    // Lifted anywhere but on a sign, the signs stay, as after a tap.
+                    if matches!(self.keys.get(d.key), Some((_, Key::Char(_)))) {
+                        self.do_key(d.key, now, out);
+                        self.page = 0;
+                        self.lay();
+                    }
+                    return;
+                }
                 if self.held.is_some_and(|h| h.0 == id) {
                     self.held = None;
                 }
@@ -1059,6 +1088,38 @@ mod tests {
         slide(&mut h, "123");
         up(&mut h);
         assert!(h.1.iter().all(|t| !matches!(t, Typed::Swipe(..))), "{:?}", h.1);
+    }
+
+    #[test]
+    fn a_finger_slides_from_the_key_for_signs_to_one() {
+        let mut h = Hand::new();
+        let lift = |h: &mut Hand| h.0.touch(Touch::Up, 0, 0.0, 0.0, h.2, &mut h.1);
+        h.0.swipes = true;
+        h.go(Touch::Down, 0, Key::Symbols);
+        assert_eq!(h.0.page, 1, "before it is lifted");
+        for c in ['-', '5', '?'] {
+            h.go(Touch::Move, 0, Key::Char(c));
+            assert!(h.0.pressed(h.0.keys.iter().position(|k| k.1 == Key::Char(c)).unwrap()));
+        }
+        assert!(h.1.is_empty());
+        lift(&mut h);
+        assert_eq!((h.text().as_str(), h.0.page), ("?", 0));
+        // A tap, back where it started, and on what is no sign.
+        for way in [&[][..], &[Key::Char('5'), Key::Symbols], &[Key::Char('5'), Key::Enter]] {
+            h.go(Touch::Down, 0, Key::Symbols);
+            way.iter().for_each(|k| h.go(Touch::Move, 0, *k));
+            lift(&mut h);
+            assert_eq!((h.text().as_str(), h.0.page), ("", 1));
+            h.tap(Key::Symbols);
+            assert_eq!(h.0.page, 0, "back to the letters, by a tap");
+        }
+        // The other thumb writes a sign meanwhile: the first one has nothing more to say.
+        h.go(Touch::Down, 0, Key::Symbols);
+        h.go(Touch::Down, 1, Key::Char('7'));
+        h.go(Touch::Move, 0, Key::Char('5'));
+        lift(&mut h);
+        h.go(Touch::Up, 1, Key::Char('7'));
+        assert_eq!((h.text().as_str(), h.0.page), ("7", 1));
     }
 
     #[test]
@@ -1458,6 +1519,10 @@ mod tests {
                         high = (high.0.min(fy), high.1.max(fy));
                     }
                     h.0.let_all_go();
+                    // The key for signs has shown them at once.
+                    if std::mem::take(&mut h.0.page) > 0 {
+                        h.0.lay();
+                    }
                 }
             }
             let (wide, high) = ((wide.1 - wide.0) / 2.0, (high.1 - high.0) / 2.0);

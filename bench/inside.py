@@ -76,6 +76,8 @@ def hold(c, slide, n=None):
 hold('е', 0, 'yo'); hold('ь', 0, 'hard'); shot('2-ru')
 press('sym'); state['rows'] = SY; text('1₽,'); hold("'", 0, 'tick'); shot('3-sym'); press('shift'); state['rows'] = SY2; text('€'); shot('3-sym2')
 press(' '); state['rows'] = RU; text('я')
+a = place('sym'); state['rows'] = SY; b = place('7'); state['rows'] = RU  # slides to a sign, and is back at the letters
+ptr(f'down {a[0]} {a[1]}', 'wait 60', f'move {(a[0] + b[0]) / 2} {(a[1] + b[1]) / 2}', 'wait 60', f'move {b[0]} {b[1]}', 'wait 60', f'run grim /out/{app}-slide.png', 'up'); text('ю')
 if app != 'xterm':  # it has no such letters
     press('emoji'); state['rows'] = EM; time.sleep(.3); shot('4-emoji'); text('😀🥰'); press('kind3'); state['rows'] = HEARTS; time.sleep(.2); text('❤🤍'); shot('4-hearts'); press('sym')
 state['rows'] = SY
@@ -83,7 +85,7 @@ press('sym'); text('.!')
 line = app in ('foot', 'xterm')
 if not line: press('left'); text('2'); press('right')  # before the last one
 press('enter'); time.sleep(.6)
-want = 'Hello qПривет ёъ1₽,`€ я' + ('' if app == 'xterm' else '😀🥰❤\ufe0f🤍') + '.!'
+want = 'Hello qПривет ёъ1₽,`€ я7ю' + ('' if app == 'xterm' else '😀🥰❤\ufe0f🤍') + '.!'
 if app == 'xterm': want = want.replace('q', 'qz\x08', 1)  # its Back is ^H unless told otherwise
 if not line: want = want.replace('.!', '.2!')
 g = open(got).read().strip('\n')
