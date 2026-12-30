@@ -18,7 +18,9 @@ pub struct Point {
 
 /// Points at equal distances along a way.
 pub const N: usize = 32;
-type Way = ([f32; N], [f32; N]);
+type Way<const M: usize = N> = ([f32; M], [f32; M]);
+/// The same for the coarse comparison.
+const FEW: usize = 12;
 
 /// How a word fits. All are costs, or become some: less is better. Lengths are in widths of a key.
 pub const FEATURES: usize = 9;
@@ -31,6 +33,8 @@ const WEIGHTS: Features = [2.350, 7.816, 3.195, 3.232, 1.836, 0.363, 0.956, 0.28
 const REACH: f32 = 1.9;
 /// How many get past the coarse comparison.
 const CLOSE: usize = 120;
+/// What the distance and the cost of a word count in that comparison: about as much as in the end.
+const COARSE: (f32, f32) = (8.0, 1.0);
 /// How far the finger may be ahead or behind, in points.
 const SLACK: usize = 5;
 
@@ -41,12 +45,12 @@ pub struct Swipe {
     coarse: Vec<(f32, u32)>,
 }
 
-fn resample(p: &[(f32, f32)], out: &mut Way) -> f32 {
+fn resample<const M: usize>(p: &[(f32, f32)], out: &mut Way<M>) -> f32 {
     let step = |a: &(f32, f32), b: &(f32, f32)| (b.0 - a.0).hypot(b.1 - a.1);
     let all: f32 = p.windows(2).map(|w| step(&w[0], &w[1])).sum();
     let (mut i, mut done) = (0, 0.0);
-    for n in 0..N {
-        let want = all * n as f32 / (N - 1) as f32;
+    for n in 0..M {
+        let want = all * n as f32 / (M - 1) as f32;
         while i + 2 < p.len() && done + step(&p[i], &p[i + 1]) < want {
             done += step(&p[i], &p[i + 1]);
             i += 1;
@@ -92,7 +96,9 @@ impl Swipe {
         most: usize,
         mut see: impl FnMut(usize, &Features),
     ) -> Vec<(usize, f32)> {
-        let keys: Vec<(f32, f32)> = keys.iter().map(|k| (k.0 / width, k.1 / width)).collect();
+        let mut keys: Vec<(f32, f32)> = keys.iter().map(|k| (k.0 / width, k.1 / width)).collect();
+        // Whatever a file says, there is a key for it.
+        keys.resize(64, (-1e6, -1e6));
         let finger: Vec<(f32, f32)> = points.iter().map(|p| (p.x / width, p.y / width)).collect();
         let (Some(&start), Some(&end), true) = (finger.first(), finger.last(), finger.len() > 1) else { return vec![] };
         let mut way: Way = ([0.0; N], [0.0; N]);
@@ -100,41 +106,81 @@ impl Swipe {
         let slow = slowness(&finger, points, long);
         let near = |at: (f32, f32)| {
             let far = |k: &(f32, f32)| (k.0 - at.0).hypot(k.1 - at.1);
-            (0..keys.len()).filter(|k| far(&keys[*k]) < REACH).collect::<Vec<usize>>()
+            keys.iter().map(far).enumerate().filter(|k| k.1 < REACH).collect::<Vec<(usize, f32)>>()
         };
         let mut coarse = std::mem::take(&mut self.coarse);
         coarse.clear();
         let mut ideal: Way = ([0.0; N], [0.0; N]);
+        let mut few: Way<FEW> = Default::default();
+        resample(&finger, &mut few);
+        // From each key to each other. A list has no more than 64 letters.
+        let mut far = [[0f32; 64]; 64];
+        for (i, a) in keys.iter().enumerate() {
+            for (j, b) in keys.iter().enumerate() {
+                far[i][j] = (a.0 - b.0).hypot(a.1 - b.1);
+            }
+        }
         let of = |w: usize| match own.get(w.wrapping_sub(list.len())) {
             Some(o) => *o,
             None => (list.key(w), list.cost(w)),
         };
-        let mut look = |w: usize| {
+        // False when no word that is used less can be among the closest any more. `least` is what start and end cost.
+        let mut worst = f32::MAX;
+        let mut look = |w: usize, least: f32| {
             let (key, cost) = of(w);
-            let Some(l) = self.path(key, &keys) else { return };
+            let cost = cost * COARSE.1;
+            if least + cost > worst {
+                return false;
+            }
+            // How long its way is comes from a table, and leaves out most.
+            let l: f32 = key.windows(2).map(|k| far[k[0] as usize & 63][k[1] as usize & 63]).sum();
             let ratio = (long + 0.5) / (l + 0.5);
-            if !(0.55..1.9).contains(&ratio) {
-                return;
+            if l == 0.0 || !(0.55..1.9).contains(&ratio) {
+                return true;
             }
-            resample(&self.path, &mut ideal);
-            let mut sum = 0.0;
-            for i in 0..N {
-                let (dx, dy) = (way.0[i] - ideal.0[i], way.1[i] - ideal.1[i]);
+            // The points of its way, one after the other, until they are too far from those of the finger.
+            let enough = (worst - cost) * FEW as f32 / COARSE.0;
+            let (mut sum, mut i, mut done) = (0.0, 0, 0.0);
+            for n in 0..FEW {
+                let want = l * n as f32 / (FEW - 1) as f32;
+                let mut step = far[key[i] as usize & 63][key[i + 1] as usize & 63];
+                while i + 2 < key.len() && done + step < want {
+                    done += step;
+                    i += 1;
+                    step = far[key[i] as usize & 63][key[i + 1] as usize & 63];
+                }
+                let (a, b) = (keys[key[i] as usize & 63], keys[key[i + 1] as usize & 63]);
+                let part = ((want - done) / step.max(1e-6)).clamp(0.0, 1.0);
+                let (dx, dy) = (a.0 + (b.0 - a.0) * part - few.0[n], a.1 + (b.1 - a.1) * part - few.1[n]);
                 sum += dx * dx + dy * dy;
+                if sum > enough {
+                    return true;
+                }
             }
-            coarse.push((sum / N as f32 * 6.0 + cost * 0.5, w as u32));
+            coarse.push((sum / FEW as f32 * COARSE.0 + cost, w as u32));
+            if coarse.len() >= 2 * CLOSE {
+                coarse.select_nth_unstable_by(CLOSE, |a, b| a.0.total_cmp(&b.0));
+                coarse.truncate(CLOSE);
+                worst = coarse.iter().map(|c| c.0).fold(0.0, f32::max);
+            }
+            true
         };
         let (starts, ends) = (near(start), near(end));
-        for a in &starts {
-            for b in &ends {
-                list.between(*a, *b).iter().for_each(|w| look(*w as usize));
+        for (i, (key, _)) in own.iter().enumerate() {
+            let at = |k: Option<&u8>, near: &[(usize, f32)]| k.is_some_and(|k| near.iter().any(|n| n.0 == *k as usize));
+            if at(key.first(), &starts) && at(key.last(), &ends) {
+                look(list.len() + i, 0.0);
             }
         }
-        for (i, (key, _)) in own.iter().enumerate() {
-            let at = |k: Option<&u8>, near: &[usize]| k.is_some_and(|k| near.contains(&(*k as usize)));
-            if at(key.first(), &starts) && at(key.last(), &ends) {
-                look(list.len() + i);
-            }
+        // The nearest first: they leave less to look at in the others.
+        let mut pairs: Vec<(f32, usize, usize)> = vec![];
+        for a in &starts {
+            pairs.extend(ends.iter().map(|b| ((a.1 * a.1 + b.1 * b.1) / FEW as f32 * COARSE.0, a.0, b.0)));
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (least, a, b) in pairs {
+            // They are sorted by cost, so the first that costs too much ends it.
+            let _ = list.between(a, b).iter().all(|w| look(*w as usize, least));
         }
         if coarse.len() > CLOSE {
             coarse.select_nth_unstable_by(CLOSE, |a, b| a.0.total_cmp(&b.0));

@@ -6,6 +6,9 @@ use std::io::Write;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    // With DUMP=1 the ten best of each are printed with their costs.
+    let dump = std::env::var_os("DUMP").is_some();
+    let most = if dump { 10 } else { 3 };
     let list = List::open(a[1].as_ref()).unwrap();
     let mut out = a.get(3).map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
     let (mut s, mut n, mut top, mut three, mut unknown, mut seen) = (Swipe::default(), 0, 0, 0, 0, 0);
@@ -30,7 +33,7 @@ fn main() {
         }
         let before = seen;
         let start = std::time::Instant::now();
-        let got = s.read(&list, &[], &keys, num(&f[1].to_string()), &points, 3, |i, f| {
+        let got = s.read(&list, &[], &keys, num(&f[1].to_string()), &points, most, |i, f| {
             let right = list.key(i) == want;
             seen += right as usize;
             if let Some(o) = &mut out {
@@ -41,6 +44,10 @@ fn main() {
         times.push(start.elapsed().as_secs_f64() * 1e3);
         seen = seen.min(before + 1);
         let at = got.iter().position(|g| list.key(g.0) == want);
+        if dump {
+            println!("= {}\t{}", f[0], got.iter().map(|g| format!("{}\t{:.3}", list.word(g.0), g.1)).collect::<Vec<_>>().join("\t"));
+        }
+        let at = at.filter(|a| *a < 3);
         top += (at == Some(0)) as usize;
         three += at.is_some() as usize;
         if at != Some(0) && known {

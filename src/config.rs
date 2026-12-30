@@ -77,6 +77,22 @@ fn file() -> PathBuf {
 pub fn own(language: &str) -> PathBuf {
     folder("XDG_DATA_HOME", ".local/share").join("pkeys").join(format!("{language}.own"))
 }
+/// Takes a word out of those files, or all of them.
+pub fn forget(word: Option<&str>) -> std::io::Result<()> {
+    let small = word.map(str::to_lowercase);
+    for l in crate::board::LANGUAGES {
+        let file = own(l.code);
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let other = |l: &&str| small.as_ref().is_some_and(|w| l.split('\t').next().map(str::to_lowercase).as_ref() != Some(w));
+        let rest: String = text.lines().filter(other).map(|l| l.to_string() + "\n").collect();
+        if rest.is_empty() {
+            std::fs::remove_file(file)?;
+        } else if rest != text {
+            std::fs::write(file, rest)?;
+        }
+    }
+    Ok(())
+}
 /// The word list of a language: beside the program, as in a copy of the source, or where a package puts it.
 pub fn list(language: &str) -> Option<PathBuf> {
     let name = format!("{language}.words");

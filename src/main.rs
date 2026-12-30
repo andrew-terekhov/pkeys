@@ -11,6 +11,7 @@ mod keymap;
 mod look;
 mod place;
 mod policy;
+mod practice;
 mod screen;
 mod sound;
 
@@ -120,6 +121,8 @@ struct App {
     /// The words of the language that is on, while the keys are shown, and which language that is.
     words: Option<Words>,
     speaks: Option<usize>,
+    /// The word that is asked for next, and the file for how it is swiped.
+    practice: Option<(String, String)>,
     dictation: dictation::Watch,
     /// When to ask again whether it still listens.
     ask: Option<f64>,
@@ -298,6 +301,15 @@ impl App {
             "reload" => self.choose(),
             "quit" => self.over = true,
             _ => {
+                if let Some((word, file)) = what.strip_prefix("practice ").and_then(|w| w.split_once('\t')) {
+                    self.practice = Some((word.into(), file.into()));
+                }
+                if let Some(word) = what.strip_prefix("forget ")
+                    && let Some(w) = &mut self.words
+                {
+                    w.own().forget(Some(word).filter(|w| !w.is_empty()));
+                    self.keep();
+                }
                 if let Some(fact) = what.strip_prefix("fact ") {
                     match fact {
                         "press" | "key" => self.compose.moved(),
@@ -334,7 +346,8 @@ impl App {
         }
         self.board.stamp = time;
         self.board.touch(what, id, x, y, now, &mut self.typed);
-        self.urgent |= self.board.changed;
+        // The way of a finger can wait for the next frame of the screen, however often the finger is reported.
+        self.urgent |= self.board.changed && !(what == Touch::Move && !self.board.trail().is_empty());
         self.send();
         if what == Touch::Down && self.board.has(id) {
             self.buzz.press();
@@ -450,6 +463,10 @@ impl App {
         let as_sent = if shift > 0 { letter.to_uppercase().next().unwrap_or(letter) } else { letter };
         let found = self.words.as_mut().map_or(vec![], |w| {
             let (places, width) = self.board.places(w.list().letters());
+            if let Some((word, file)) = self.practice.take() {
+                let line = practice::line(&word, w.list().letters(), &places, width, &self.board.way);
+                practice::write(&file, &line).unwrap_or_else(|e| eprintln!("{file}: {e}"));
+            }
             w.read(&places, width, &self.board.way, OFFERS + 1)
         });
         if self.prof {
@@ -555,6 +572,7 @@ impl App {
             for r in self.look.draw(&mut self.screen.picture, &self.board) {
                 self.screen.changed(r);
             }
+            self.screen.trail(self.board.trail(), self.look.accent(), self.board.k);
             self.owed = true;
         }
         (self.board.changed, self.urgent) = (false, false);
@@ -952,6 +970,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         field: Told::default(),
         words: None,
         speaks: None,
+        practice: None,
         dictation,
         ask: None,
         soon: 0.0,
@@ -1032,7 +1051,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
                 app.listen_closely();
             }
         }
-        let mut word = [0; 80];
+        let mut word = [0; 4096];
         while let Ok(n) = socket.recv(&mut word) {
             app.command(&String::from_utf8_lossy(&word[..n]));
         }
@@ -1086,6 +1105,13 @@ fn main() {
                 Ok(())
             }
         },
+        // The program that runs has the words of one language in memory; all of them are in files.
+        "forget" => {
+            let which = std::env::args().nth(2);
+            tell(&format!("forget {}", which.as_deref().unwrap_or_default()));
+            config::forget(which.as_deref()).map_err(|e| format!("the words of the person: {e}"))
+        }
+        "practice" => practice::run(&std::env::args().skip(2).collect::<Vec<_>>(), tell),
         "enable" | "disable" | "session" => std::env::current_exe()
             .and_then(|me| {
                 let script = include_str!("desktop.sh");
@@ -1096,7 +1122,7 @@ fn main() {
             println!("pkeys {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => Err("usage: pkeys [enable|disable|show|hide|toggle|theme [NAME]|quit|--hidden|--version]".into()),
+        _ => Err("usage: pkeys [enable|disable|show|hide|toggle|theme [NAME]|forget [WORD]|quit|--hidden|--version]".into()),
     };
     if let Err(e) = done {
         eprintln!("pkeys: {e}");

@@ -21,7 +21,9 @@ got = '/tmp/got.txt'; open(got, 'w').close()
 GTK = '''import gi,sys
 gi.require_version("Gtk","3.0")
 from gi.repository import Gtk
-w=Gtk.Window();e=Gtk.Entry();w.add(e);e.connect("changed",lambda e:open("/tmp/got.txt","w").write(e.get_text()));w.show_all();Gtk.main()'''
+w=Gtk.Window();e=Gtk.Entry();w.add(e)
+if "SECRET" in __import__("os").environ: e.set_visibility(False);e.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+e.connect("changed",lambda e:open("/tmp/got.txt","w").write(e.get_text()));w.show_all();Gtk.main()'''
 QT = '''from PyQt6.QtWidgets import *
 a=QApplication([]);e=QLineEdit();e.textChanged.connect(lambda t:open("/tmp/got.txt","w").write(t));e.show();a.exec()'''
 if app == 'firefox':

@@ -165,6 +165,7 @@ def pack(words, letters):
     u32 = lambda l: struct.pack(f"<{len(l)}I", *l)
     bounds = [0]
     for e in ends:
+        e.sort(key=lambda i: (freq[i], i))
         bounds.append(bounds[-1] + len(e))
     head = b"pkwords1" + u32([len(list_), len(letters), len(ids), len(keys), len(text)])
     return head + b"".join([

@@ -365,7 +365,7 @@ const FIRST: f32 = 1.25;
 /// A finger swipes when it is this far from where it came down, in widths of a key, and over another letter.
 const SWIPE: f32 = 0.6;
 /// So many of its last points are drawn.
-const TRAIL: usize = 16;
+const TRAIL: usize = 14;
 
 impl Board {
     fn px(&self, v: f32) -> i32 {

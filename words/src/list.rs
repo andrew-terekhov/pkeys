@@ -169,7 +169,7 @@ impl List {
         out.into_iter().map(|(i, c)| (i, c as f32 / STEPS)).collect()
     }
 
-    /// The words from one letter to another.
+    /// The words from one letter to another, the most used first.
     pub fn between(&self, first: usize, last: usize) -> &[u32] {
         let e = self.numbers(&self.ends);
         let n = first * self.letters.len() + last;

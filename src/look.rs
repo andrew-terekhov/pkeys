@@ -5,7 +5,6 @@ use crate::board::{Alts, Board, EMOJI, Key, LANGUAGES};
 use crate::config::Colors;
 use crate::dictation::Dictation;
 use crate::emoji;
-use pkeys_words::Point;
 use pshell_kit::draw::icons;
 use pshell_kit::draw::surface::{Rect, Surface};
 use pshell_kit::draw::text::{Text, Weight};
@@ -61,8 +60,6 @@ struct Face {
 
 /// Sizes of the words above the keys: the usual one, and one for long words.
 const OFFER: [f32; 2] = [17.0, 12.5];
-/// How thick the way of a finger is drawn at its end, as a radius.
-const THICK: f32 = 4.0;
 
 pub struct Look {
     letters: HashMap<(char, u32), Glyph>,
@@ -76,10 +73,6 @@ pub struct Look {
     /// What is in the picture now.
     faces: Vec<Face>,
     strip: Option<(Rect, usize)>,
-    /// Where the way of a finger is drawn.
-    trail: Vec<Rect>,
-    /// Used again for each piece of it.
-    cover: Vec<u8>,
 }
 
 const SHIFT: &str = r#"<path d="M12 4 20 12.4H15.8V18.6H8.2V12.4H4Z"/>"#;
@@ -154,8 +147,6 @@ impl Look {
             colors,
             faces: vec![],
             strip: None,
-            trail: vec![],
-            cover: vec![],
         }
     }
 
@@ -217,7 +208,6 @@ impl Look {
         self.let_go();
         self.faces.clear();
         self.strip = None;
-        self.trail.clear();
     }
 
     fn letter(&mut self, c: char, size: f32) -> &Glyph {
@@ -279,6 +269,11 @@ impl Look {
         Face { all, key, letter, pressed: b.pressed(i), latch, page: b.page, language: b.language, turn }
     }
 
+    /// What the way of a finger is drawn in.
+    pub fn accent(&self) -> u32 {
+        SOLID | self.colors.accent
+    }
+
     /// Brings the picture up to date, and says where it changed.
     pub fn draw(&mut self, s: &mut Surface, b: &Board) -> Vec<Rect> {
         if b.page < EMOJI {
@@ -290,7 +285,6 @@ impl Look {
         if faces.len() != self.faces.len() || !faces.iter().zip(&self.faces).all(same) {
             self.faces.clear();
             self.strip = None;
-            self.trail.clear();
         }
         let whole = self.faces.is_empty();
         let mut out = vec![];
@@ -306,12 +300,6 @@ impl Look {
                 under.push(r);
             }
         }
-        // It is drawn anew each time, on fresh keys: where it is thin at its end it was thicker before.
-        let trail = Self::pieces(b.trail(), b.k, &s.bounds());
-        for r in self.trail.iter().chain(&trail) {
-            s.clear(*r, SOLID | self.colors.panel);
-            under.push(*r);
-        }
         let meets = |a: &Rect, r: &Rect| !a.clip(r).empty();
         let mut again = moved;
         for (i, f) in faces.iter().enumerate() {
@@ -325,41 +313,9 @@ impl Look {
         if again {
             self.alts(s, b);
         }
-        self.way(s, b.trail(), &trail, b.k);
         out.extend(under);
-        (self.faces, self.strip, self.trail) = (faces, strip, trail);
+        (self.faces, self.strip) = (faces, strip);
         if whole { vec![s.bounds()] } else { out }
-    }
-
-    /// What each piece of the way of a finger covers.
-    fn pieces(way: &[Point], k: f32, all: &Rect) -> Vec<Rect> {
-        let far = THICK * k + 1.0;
-        let piece = |p: &[Point]| {
-            let (x, y) = (p[0].x.min(p[1].x) - far, p[0].y.min(p[1].y) - far);
-            let (w, h) = ((p[0].x - p[1].x).abs() + 2.0 * far, (p[0].y - p[1].y).abs() + 2.0 * far);
-            Rect::new(x as i32, y as i32, w as i32 + 2, h as i32 + 2).clip(all)
-        };
-        way.windows(2).map(piece).collect()
-    }
-
-    /// The way of a finger, thinner where it was longer ago.
-    fn way(&mut self, s: &mut Surface, way: &[Point], pieces: &[Rect], k: f32) {
-        let step = THICK * k / way.len().max(1) as f32;
-        for (i, (p, r)) in way.windows(2).zip(pieces).enumerate().filter(|(_, (_, r))| !r.empty()) {
-            let (dx, dy) = (p[1].x - p[0].x, p[1].y - p[0].y);
-            let long = (dx * dx + dy * dy).max(1e-6);
-            self.cover.clear();
-            for y in r.y..r.y + r.h {
-                for x in r.x..r.x + r.w {
-                    let (px, py) = (x as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
-                    let part = ((px * dx + py * dy) / long).clamp(0.0, 1.0);
-                    let far = (px - dx * part).hypot(py - dy * part);
-                    let thick = step * (i as f32 + 1.0 + part);
-                    self.cover.push(((thick + 0.5 - far).clamp(0.0, 1.0) * 255.0) as u8);
-                }
-            }
-            s.mask(r.x, r.y, r.w, &self.cover, SOLID | self.colors.accent);
-        }
     }
 
     /// One of the words above the keys.
@@ -554,7 +510,7 @@ mod tests {
         let (mut s, mut seen) = (Surface::new(w, h), Surface::new(w, h));
         let (mut now, mut out, mut n) = (1.0, vec![], 7u32);
         b.swipes = true;
-        let (mut emoji, mut trails) = (0, 0);
+        let mut emoji = 0;
         for step in 0..400 {
             // Not random, but no pattern either.
             n = n.wrapping_mul(1103515245).wrapping_add(12345);
@@ -566,7 +522,6 @@ mod tests {
             b.dictation = [Dictation::Off, Dictation::On, Dictation::Busy][step / 5 % 3];
             let words = ["мир", "Hello", "высокопревосходительство", "it's"].map(String::from);
             b.set_offers(&words[step / 7 % 4..]);
-            trails += !b.trail().is_empty() as i32;
             for r in look.draw(&mut s, &b) {
                 let r = r.clip(&s.bounds());
                 for y in r.y..r.y + r.h {
@@ -581,6 +536,6 @@ mod tests {
             assert!(seen.px == all.px, "said to be changed, step {step}");
             emoji += (b.page >= EMOJI) as i32;
         }
-        assert!(emoji > 20 && trails > 20, "{emoji} {trails}");
+        assert!(emoji > 20, "{emoji}");
     }
 }
