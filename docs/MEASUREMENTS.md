@@ -1,46 +1,50 @@
 # Measurements
 
-On an iPhone XR (Apple A12, 828×1792 at scale 2) with Orchard, 2026-12-29, by `bench/phone.sh`: 25 presses of 70 ms
-each from a virtual pointer, in a labwc without a screen, one keyboard after the other. The usual value is the median.
+On an iPhone XR (Apple A12, 828×1792 at scale 2) with Orchard, 0.3.0 on 2026-12-31, by `bench/phone.sh`: 25 presses of
+70 ms each from a virtual pointer, in a labwc without a screen, one keyboard after the other. The usual value is the
+median of three such runs (nine for the stock keyboard), the worst is that of all of them.
 Times are taken where messages enter and leave the keyboard.
 
 ## Against the stock keyboard
 
 | | pkeys | stock (wvkbd) |
 |---|---|---|
-| Letter sent after the press | 0.15 ms, worst 0.18 | 70.9 ms: when the finger leaves |
+| Letter sent after the press | 0.16 ms, worst 0.23 | 70.9 ms: when the finger leaves |
 | Letter that has more behind it (e, a, о…) | 70.5 ms: when the finger leaves | 70.9 ms |
-| Press to picture handed over | 0.85 ms, worst 2.8 | 1.55 ms, worst 6.1 |
-| Memory, shown | 9.5 MB | 21.8 MB |
-| Memory, hidden | 7.2 MB | not measured |
-| Memory, emoji page open | 21.6 MB | has none |
+| Press to picture handed over | 0.86 ms, worst 5.0 | 1.57 ms, worst 7.9 |
+| Memory, shown, after typing | 11.3 MB | 22.0 MB |
+| Memory, hidden | 7.5 MB | not measured |
+| Memory, emoji page open | 23.4 MB | has none |
 
 The 70 ms are the length of the test's own press: what waits for the finger to leave takes as long as the finger does.
 
-The test's compositor had pkeys' picture 2.5 ms after the press, 5.2 at worst. A real screen adds up to one frame,
+The test's compositor had pkeys' picture 2.6 ms after the press, 8.6 at worst. A real screen adds up to one frame,
 16.7 ms at 60 Hz, for any keyboard.
 
-Opening the emoji page takes 98 ms (one press, on an earlier build of the same day): it reads the font, 10 MB, each
+Opening the emoji page takes 98 ms (one press, on a build of 2026-12-29): it reads the font, 10 MB, each
 time, and frees it after.
 
 These are with single files of Inter. With `inter-font` of Arch, which has all of Inter in one file of 13 MB, the
-emoji page needs 33 MB while it is open; everything else is the same.
+emoji page needed 33 MB while it was open, in 0.1.0; everything else was the same.
 
 ## Words and swipes
 
-2026-12-30, the same phone, by `bench/swipes.sh` and `bench/phone.sh`, against 0.2.1. How well words are found is in
+The same phone and day, by `bench/swipes.sh` and `bench/phone.sh`. The memory of 0.2.1 is from 2026-12-30. How well words are found is in
 [WORDS.md](WORDS.md).
 
-| | 0.2.1 | with words |
+| | 0.2.1 | 0.3.0 |
 |---|---|---|
-| Letter sent after the press | 0.15 ms | 0.15 ms |
-| Press to picture handed over | 0.83 ms | 0.83 ms |
-| Memory shown: all, own share, private | 9.7, 6.8, 3.3 MB | 10.4, 7.4, 3.8 MB |
-| The same after 20 Russian swipes | | 15.3, 12.3, 3.8 MB |
-| Hidden | 7.7, 5.8, 3.3 MB | 8.2, 6.3, 3.8 MB |
+| Letter sent after the press | 0.16 ms | 0.16 ms |
+| Press to picture handed over | 0.87 ms | 0.86 ms |
+| Memory shown: all, own share, private | 9.7, 6.8, 3.3 MB | 10.1, 6.0, 3.6 MB |
+| The same after 20 Russian swipes | | 15.1, 10.9, 3.6 MB |
+| Hidden | 7.7, 5.8, 3.3 MB | 8.1, 4.9, 3.6 MB |
 | Woken up in 10 s with nobody typing | 0 times | 0 times |
 
-What swiping adds is nearly all the word list, which the kernel reads from its file and can drop at any time.
+The own share of 0.3.0 is smaller here because the desktop ran the same program and shared its code. What swiping adds
+is nearly all the word list, which the kernel reads from its file and can drop at any time.
+
+The first four lines are from 2026-12-30, before the release:
 
 | Time | usual | p95 | p99 | worst |
 |---|---|---|---|---|
@@ -48,13 +52,13 @@ What swiping adds is nearly all the word list, which the kernel reads from its f
 | The same with thousands of learned words, an earlier build | 0.025 ms | 0.22 | 0.49 | 1.9 |
 | Reading a swipe, Russian, 1500 in a row | 1.2 ms | 3.7 | 5.1 | 8.2 |
 | Reading a swipe, English, 1500 in a row | 0.8 ms | 2.0 | 2.9 | 8.5 |
-| Reading one in the keyboard, Russian, 20 swipes | 16.5 ms | 30 | | 30 |
+| Reading one in the keyboard, Russian, 20 swipes | 16.6 ms | 29 | | 29 |
 
 The last line is what a person gets: between swipes the processor slows down, and then a word takes about as long as
 one frame, at worst two. The keyboard waits meanwhile, but there is nothing to draw: the finger has just left.
 
 Twenty swipes, about 15 s of them, took 1.4 s of processor time at that low speed, most of it for drawing the way of
-the finger. From the finger's move to its picture handed over it was 1.3 ms, 2.1 at p95 and 22 at worst.
+the finger. From the finger's move to its picture handed over it was 1.3 ms, 4.0 at p95 and 21 at worst.
 
 ## As the keyboard of the desktop
 
