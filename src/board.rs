@@ -552,7 +552,8 @@ impl Board {
     /// what has none is far away.
     pub fn places(&self, letters: &[char]) -> (Vec<(f32, f32)>, f32) {
         let all = || self.keys.iter().filter(|k| matches!(k.1, Key::Char(_)));
-        let of = |c: char| all().find(|k| k.1 == Key::Char(c)).or_else(|| all().find(|k| self.behind(k.1).any(|b| b == c)));
+        let of =
+            |c: char| all().find(|k| k.1 == Key::Char(c)).or_else(|| all().find(|k| self.behind(k.1).any(|b| b == c)));
         let width = all().find(|k| k.1 != Key::Char(' ')).map_or(1.0, |k| k.0.w as f32);
         (letters.iter().map(|c| of(*c).map_or((-1e6, -1e6), |k| k.0.middle())).collect(), width)
     }

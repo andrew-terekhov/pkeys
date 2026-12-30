@@ -48,9 +48,8 @@ impl List {
             return Err(bad());
         }
         // SAFETY: a new mapping, only for reading. Files of a package are replaced, not written to.
-        let at = unsafe {
-            libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0)
-        };
+        let at =
+            unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
         if at == libc::MAP_FAILED {
             return Err(Error::last_os_error());
         }

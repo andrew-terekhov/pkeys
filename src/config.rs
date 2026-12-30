@@ -83,7 +83,8 @@ pub fn forget(word: Option<&str>) -> std::io::Result<()> {
     for l in crate::board::LANGUAGES {
         let file = own(l.code);
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        let other = |l: &&str| small.as_ref().is_some_and(|w| l.split('\t').next().map(str::to_lowercase).as_ref() != Some(w));
+        let other =
+            |l: &&str| small.as_ref().is_some_and(|w| l.split('\t').next().map(str::to_lowercase).as_ref() != Some(w));
         let rest: String = text.lines().filter(other).map(|l| l.to_string() + "\n").collect();
         if rest.is_empty() {
             std::fs::remove_file(file)?;

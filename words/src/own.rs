@@ -93,7 +93,10 @@ impl Own {
     /// The words that can be meant, with their keys and costs.
     pub fn words(&self, day: u32) -> impl Iterator<Item = (&str, &[u8], f32)> {
         let all = self.sum + OTHERS;
-        self.all.iter().filter(|e| e.counts()).map(move |e| (e.word.as_str(), &e.key[..], Own::cost(e.listed, e.now(day) / all)))
+        self.all
+            .iter()
+            .filter(|e| e.counts())
+            .map(move |e| (e.word.as_str(), &e.key[..], Own::cost(e.listed, e.now(day) / all)))
     }
 
     /// The cost of a word that has this one by its list, if any, and that share here.

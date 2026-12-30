@@ -88,8 +88,13 @@ impl Words {
         let Some(key) = fold(word, self.list.letters()) else { return };
         // As the list has it: its capital may come from the start of a sentence.
         let small = word.to_lowercase();
-        let mut same = self.list.starting(&key).take_while(|i| self.list.key(*i) == key).map(|i| (self.list.word(i), self.list.cost(i)));
-        let (word, listed) = same.find(|w| w.0.to_lowercase() == small).map_or((word.into(), None), |w| (w.0, Some(w.1)));
+        let mut same = self
+            .list
+            .starting(&key)
+            .take_while(|i| self.list.key(*i) == key)
+            .map(|i| (self.list.word(i), self.list.cost(i)));
+        let (word, listed) =
+            same.find(|w| w.0.to_lowercase() == small).map_or((word.into(), None), |w| (w.0, Some(w.1)));
         self.own.learn(&word, key, listed, own::today());
     }
 }
@@ -159,12 +164,16 @@ mod tests {
     #[test]
     fn completes_what_is_typed() {
         let ru = words("ru");
-        for (typed, want) in [("прив", "привет"), ("еще", "ещё"), ("из-", "из-за"), ("моск", "Москва"), ("ПРИВ", "привет")] {
+        for (typed, want) in
+            [("прив", "привет"), ("еще", "ещё"), ("из-", "из-за"), ("моск", "Москва"), ("ПРИВ", "привет")]
+        {
             let got = ru.complete(typed, 3);
             assert!(got.contains(&want.to_string()), "{typed}: {got:?}");
         }
         let en = words("en");
-        for (typed, want) in [("dont", "don't"), ("i", "I"), ("lond", "London"), ("they'", "they'll"), ("keyb", "keyboard")] {
+        for (typed, want) in
+            [("dont", "don't"), ("i", "I"), ("lond", "London"), ("they'", "they'll"), ("keyb", "keyboard")]
+        {
             let got = en.complete(typed, 3);
             assert!(got.contains(&want.to_string()), "{typed}: {got:?}");
         }

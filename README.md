@@ -5,12 +5,14 @@
 An on-screen keyboard for wlroots desktops (labwc, sway) on phones. English, and in the settings Russian, French
 (AZERTY) and German (QWERTZ), laid out as on an iPhone, with emoji and a row with esc, ctrl and the arrows. It has keys
 for Super (twice for Super alone), for putting it away and for starting dictation, and buzzes for each key where
-feedbackd runs. It needs few megabytes: the processor draws only the keys that changed.
+feedbackd runs. In English and Russian it offers words as you type, and writes a word when a finger slides over its
+letters. It needs few megabytes: the processor draws only the keys that changed.
 
     pkeys                starts it and shows it; when it already runs, only shows it
     pkeys --hidden       starts it without showing it
     pkeys show|hide|toggle|quit
     pkeys theme [NAME]   says which theme is on, or chooses another
+    pkeys forget [WORD]  forgets the words it learned from you, or one of them
     pkeys enable         on Orchard: makes it the keyboard of the desktop, now and from each login on
     pkeys disable        brings the stock keyboard back
 
@@ -33,6 +35,9 @@ next login does.
     dictation = omarchy-dictation toggle
     sounds = on
     languages = en, ru
+    suggestions = on
+    swipe = on
+    learn = on
 
 Themes are `dark`, `light` and `system`, which takes the colours of the theme of Omarchy and follows it when it
 changes.
@@ -40,6 +45,23 @@ changes.
 `sounds` are two soft notes when dictation starts and two lower ones when it stops; `off` silences them.
 `languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY) and `de` (QWERTZ).
 Without this line there is only English, and no globe.
+`suggestions`, `swipe` and `learn` are described below; `off` turns each of them off.
+
+## Words
+
+While you type, the three likeliest words stand above the keys; a tap writes one. Nothing is ever corrected by itself.
+
+Slide from letter to letter without lifting the finger, and the word is there when you lift it. What else it could have
+been stands above the keys: a tap puts it in its place, and Back takes the whole word away. The space comes by itself
+before the next word, but not before a comma. Double letters need nothing special. ъ is written over ь, ё over е.
+
+`learn` remembers the words you write, so that they come sooner, and new ones from the second time on. They stay on
+the phone, in `~/.local/share/pkeys`, one file for each language, which you can read and change. Nothing is learned in a
+terminal, in fields for passwords, numbers and addresses, or where the app doesn't say what a field is for.
+In password fields no words are offered either, but a terminal can't say that it is asked for a password.
+
+All of it works without a network. For French and German there are no words yet. [How it works](docs/WORDS.md), with
+where the words come from.
 
 ## Dictation
 
@@ -67,7 +89,10 @@ Held keys have more: е has ё, ь has ъ, `'` has a backtick, `-` has dashes, a
 letters come back.
 
 `PKEYS_PROF=1` writes how long each press took: from the finger to the key sent, to the frame drawn, and to
-the frame on the screen. It never writes which key it was.
+the frame on the screen, and how long it took to read a swipe. It never writes which key or word it was.
+
+The words are in `en.words` and `ru.words`, in a folder `words` beside the program, in `/usr/share/pkeys`, or in the one
+that `PKEYS_WORDS` names. Without them everything else works as before.
 
 Needs `wlr-layer-shell-v1`, `virtual-keyboard-v1`, and Inter, Noto Sans or DejaVu Sans; for emoji Noto Color Emoji.
 Inter looks best (`inter-font` on Arch). `PSHELL_FONTS` can name a folder with fonts that aren't installed; `enable`
@@ -75,13 +100,14 @@ looks for a folder `fonts` beside the program.
 
 ## Building
 
-`./build.sh amd64` or `arm64` puts the program in `out/`; it needs only Docker. For `arm64`
+`./build.sh amd64` or `arm64` puts the program and its words in `out/`; it needs only Docker. For `arm64`
 name an image with Rust, the target `aarch64-unknown-linux-gnu` and `cargo-zigbuild` in `PKEYS_CROSS`. With Rust
 installed, `cargo build --release` does as well.
 
 ## More
 
 - [How it works](docs/ARCHITECTURE.md)
+- [Words: offers, swiping, and where they come from](docs/WORDS.md)
 - [Measurements](docs/MEASUREMENTS.md)
 - [Adding and removing languages](docs/LANGUAGES.md)
 
@@ -90,3 +116,5 @@ installed, `cargo build --release` does as well.
 The sign on Super is from the font of [Omarchy](https://github.com/basecamp/omarchy) (MIT). The way
 keys are drawn and how they answer to fingers come from [pShell](https://github.com/apexsur/pShell)
 (`src/launcher/keys.rs`); text and shapes from [pshell-kit](https://github.com/apexsur/pshell-kit). AGPL-3.0-or-later, as they are.
+
+The word lists `words/*.words` are data with a licence of their own, CC BY-SA 4.0: see [words/NOTICE.md](words/NOTICE.md).

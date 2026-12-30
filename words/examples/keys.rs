@@ -46,6 +46,14 @@ fn main() {
     let t = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
     println!(
         "{n} words, {:.1} % in the list, {:.1} % offered before their end; keys saved {:.1} %; after three letters of five or more first {:.1} %, among three {:.1} %; ms p50 {:.3} p95 {:.3} p99 {:.3} worst {:.3}",
-        pc(known, n), pc(offered, n), 100.0 - pc(typed, plain), pc(one, at3), pc(three, at3), t(0.5), t(0.95), t(0.99), t(1.0)
+        pc(known, n),
+        pc(offered, n),
+        100.0 - pc(typed, plain),
+        pc(one, at3),
+        pc(three, at3),
+        t(0.5),
+        t(0.95),
+        t(0.99),
+        t(1.0)
     );
 }

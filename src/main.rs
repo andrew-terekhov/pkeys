@@ -372,7 +372,11 @@ impl App {
                     }
                 }
                 Typed::Key(code, with) => {
-                    if with == 0 { self.compose.key(code, now) } else { self.compose.unknown(now) }
+                    if with == 0 {
+                        self.compose.key(code, now)
+                    } else {
+                        self.compose.unknown(now)
+                    }
                     self.stroke(Stroke { code, shift: false, group: 0 }, with);
                 }
                 Typed::Offer(i) => {
@@ -1122,7 +1126,10 @@ fn main() {
             println!("pkeys {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => Err("usage: pkeys [enable|disable|show|hide|toggle|theme [NAME]|forget [WORD]|quit|--hidden|--version]".into()),
+        _ => {
+            Err("usage: pkeys [enable|disable|show|hide|toggle|theme [NAME]|forget [WORD]|quit|--hidden|--version]"
+                .into())
+        }
     };
     if let Err(e) = done {
         eprintln!("pkeys: {e}");

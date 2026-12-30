@@ -228,10 +228,13 @@ mod tests {
         assert_eq!((at(88, 59), at(150, 90)), (0xff12_3456, 0xff00_0000));
         // Every pixel, looked at without shortcuts, is as far from the way as it is drawn.
         for (x, y) in (0..100).flat_map(|y| (0..200).map(move |x| (x, y))) {
-            let near = |much: f32| move |(i, p): (usize, &[Point])| {
-                let (dx, dy, ax, ay) = (p[1].x - p[0].x, p[1].y - p[0].y, x as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
-                let part = ((ax * dx + ay * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
-                (ax - dx * part).hypot(ay - dy * part) < 8.0 / 5.0 * (i as f32 + 1.0 + part) + much
+            let near = |much: f32| {
+                move |(i, p): (usize, &[Point])| {
+                    let (dx, dy, ax, ay) =
+                        (p[1].x - p[0].x, p[1].y - p[0].y, x as f32 + 0.5 - p[0].x, y as f32 + 0.5 - p[0].y);
+                    let part = ((ax * dx + ay * dy) / (dx * dx + dy * dy).max(1e-6)).clamp(0.0, 1.0);
+                    (ax - dx * part).hypot(ay - dy * part) < 8.0 / 5.0 * (i as f32 + 1.0 + part) + much
+                }
             };
             let drawn = at(x, y) != 0xff00_0000;
             assert!(drawn || !way.windows(2).enumerate().any(near(0.4)), "{x} {y} is missing");

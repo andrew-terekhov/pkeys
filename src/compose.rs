@@ -375,7 +375,14 @@ mod tests {
         a.text("ну").is("привет мир, как дела ну");
         assert_eq!(a.0.done, ["привет", "мир", "как", "дела"]);
         let mut a = App::new(Field::Text);
-        a.text("прив").choose("привет").is("привет").text("и").is("привет и").text(" (").swipe('о', "он").is("привет и (он");
+        a.text("прив")
+            .choose("привет")
+            .is("привет")
+            .text("и")
+            .is("привет и")
+            .text(" (")
+            .swipe('о', "он")
+            .is("привет и (он");
         let mut a = App::new(Field::Address);
         a.text("exam").choose("example").text(".com").is("example.com");
     }
@@ -399,7 +406,11 @@ mod tests {
         a.swipe('w', "we").is("the then we");
         assert_eq!(a.0.done, ["the", "then"], "each once");
         a.text(" ").back().is("the then we").back().is("the then w");
-        assert!(a.0.done.contains(&"then".into()) && !a.0.done.contains(&"them".into()) && !a.0.done.contains(&"man".into()));
+        assert!(
+            a.0.done.contains(&"then".into())
+                && !a.0.done.contains(&"them".into())
+                && !a.0.done.contains(&"man".into())
+        );
     }
 
     #[test]
@@ -456,7 +467,10 @@ mod tests {
     #[test]
     fn kinds_of_fields() {
         let of = |hint, purpose| Field::of(hint, purpose);
-        assert_eq!([of(0, 0), of(3, 0), of(0x200, 13), of(0, 5)], [Field::Text, Field::Text, Field::Terminal, Field::Address]);
+        assert_eq!(
+            [of(0, 0), of(3, 0), of(0x200, 13), of(0, 5)],
+            [Field::Text, Field::Text, Field::Terminal, Field::Address]
+        );
         for (hint, purpose) in [(0x40, 0), (0x80, 0), (0, 8), (0, 9), (0, 3), (0x80, 13)] {
             assert_eq!(of(hint, purpose), Field::Secret);
         }

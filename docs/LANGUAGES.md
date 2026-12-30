@@ -82,6 +82,17 @@ Now add its code to the table above, build and look:
 
 `every_key_writes_something_real` names the first character that has no place yet. Then `./build.sh amd64` or `arm64`.
 
+### 4. Words, if there are to be any
+
+Without a word list a language has no offers and can't be swiped; all else works. To make one, add the language to
+`LANGUAGES` in `words/make.py`: its letters that have a key of their own, a spelling dictionary, and how many words to
+keep. wordfreq has some 40 languages. Mind the licence of the spelling dictionary. Then:
+
+    words/make.sh mn
+
+This writes `words/mn.words`, and pkeys finds it by its name. A letter behind a held key is swiped over that key:
+`fold` in `words/src/lib.rs` must know which one, if it is more than an accent that the table there has.
+
 ### Limits
 
 - `EXTRA` has room for 182 characters, and 130 are used. The test `spare_keys_are_enough` fails when it is full.

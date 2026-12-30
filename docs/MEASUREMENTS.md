@@ -26,6 +26,36 @@ time, and frees it after.
 These are with single files of Inter. With `inter-font` of Arch, which has all of Inter in one file of 13 MB, the
 emoji page needs 33 MB while it is open; everything else is the same.
 
+## Words and swipes
+
+2026-12-30, the same phone, by `bench/swipes.sh` and `bench/phone.sh`, against 0.2.1. How well words are found is in
+[WORDS.md](WORDS.md).
+
+| | 0.2.1 | with words |
+|---|---|---|
+| Letter sent after the press | 0.15 ms | 0.15 ms |
+| Press to picture handed over | 0.83 ms | 0.83 ms |
+| Memory shown: all, own share, private | 9.7, 6.8, 3.3 MB | 10.4, 7.4, 3.8 MB |
+| The same after 20 Russian swipes | | 15.3, 12.3, 3.8 MB |
+| Hidden | 7.7, 5.8, 3.3 MB | 8.2, 6.3, 3.8 MB |
+| Woken up in 10 s with nobody typing | 0 times | 0 times |
+
+What swiping adds is nearly all the word list, which the kernel reads from its file and can drop at any time.
+
+| Time | usual | p95 | p99 | worst |
+|---|---|---|---|---|
+| Finding offers, Russian, processor busy | 0.006 ms | 0.026 | 0.046 | 0.9 |
+| The same with thousands of learned words, an earlier build | 0.025 ms | 0.22 | 0.49 | 1.9 |
+| Reading a swipe, Russian, 1500 in a row | 1.2 ms | 3.7 | 5.1 | 8.2 |
+| Reading a swipe, English, 1500 in a row | 0.8 ms | 2.0 | 2.9 | 8.5 |
+| Reading one in the keyboard, Russian, 20 swipes | 16.5 ms | 30 | | 30 |
+
+The last line is what a person gets: between swipes the processor slows down, and then a word takes about as long as
+one frame, at worst two. The keyboard waits meanwhile, but there is nothing to draw: the finger has just left.
+
+Twenty swipes, about 15 s of them, took 1.4 s of processor time at that low speed, most of it for drawing the way of
+the finger. From the finger's move to its picture handed over it was 1.3 ms, 2.1 at p95 and 22 at worst.
+
 ## As the keyboard of the desktop
 
 `pkeys --desktop` right after the start, hidden: 5.8 MB, the listener 3.1 MB, the stand-in for the stock keyboard
@@ -49,5 +79,6 @@ key faster than that first version. The GPU version is in the first commit, in
 ## What isn't measured
 
 - From the glass to the screen, with a camera.
-- Battery.
+- Battery. Neither the processor time nor the wakeups above are power.
+- Swiping with a thumb on this phone: the swipes above came from a virtual pointer.
 - How the vibration feels: it asks for strength 0.36 for 11 ms, where the stock keyboard has 0.8 for 18 ms.

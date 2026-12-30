@@ -3,8 +3,9 @@
 One process, one thread, one loop in `src/main.rs`. It waits for the compositor, for its own socket and for a few
 files, and does nothing in between: no timer runs while no key is held, nothing moves and nobody dictates.
 
-    finger ──> main ──> board ──> main ──> keymap ──> virtual keyboard ──> the app
-                          │
+    finger ──> main ──> board ──> main ──> compose ──> keymap ──> virtual keyboard ──> the app
+                          │                   │
+                          │                 words (which word is meant)
                           └──> look ──> screen ──> the compositor
 
 What was typed is sent before anything is drawn, so drawing never delays a letter.
@@ -13,6 +14,9 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 |---|---|
 | `main.rs` | Wayland, the loop, the slide in and out, the commands |
 | `board.rs` | Which keys there are and where, and what fingers do to them. Knows nothing of the screen |
+| `compose.rs` | What stands before the cursor, and what to send to change it |
+| `words/` | A crate of its own: word lists, completing, reading swipes. See [WORDS.md](WORDS.md) |
+| `practice.rs` | Writing down swipes on purpose, to measure how well they are read |
 | `keymap.rs` | Which key of a real keyboard writes a character; the xkb keymap |
 | `emoji.rs` | The emoji, by kind |
 | `look.rs` | Draws the keys that look different from before |
@@ -59,6 +63,11 @@ the touch was doesn't matter: a quick tap is as short as a brush.
 Shift, ctrl and alt are for one key, or stay on when pressed twice quickly. Super never stays on, because with some
 letters it closes windows; pressed twice it is Super alone.
 
+A finger that came down on a letter swipes once it is 0.6 of a key away and over another one. Until then it is a tap, and
+a letter with nothing behind it has been written already: that way typing is as quick as without swiping. If the word
+starts with that letter only the rest of it is sent, and else Back first. A letter that was held until its strip opened
+doesn't swipe, and neither does anything with ctrl, alt or Super. A second finger ends a swipe, as it ends a press.
+
 ## Typing
 
 Text goes through `zwp_virtual_keyboard_v1` with a keymap of our own, as from a real keyboard, so it works in every
@@ -92,6 +101,9 @@ Letters are drawn once at the start and kept as masks, and the fonts are let go.
 opens, and they and the fonts are freed when it closes. While the keyboard is hidden its buffers are freed too.
 
 The slide is a margin of the layer that the compositor moves; the picture stays the same.
+
+The way of a finger is drawn over the copy that the compositor gets and not into the picture, so no key is drawn again
+when the finger moves on. It has no timer: it ends with the finger.
 
 ## The light on the microphone
 
@@ -151,12 +163,14 @@ starts pkeys again if it dies, and after five quick failures brings the stock ke
 
     ./build.sh test          the unit tests
     bench/run.sh [APP...]    types into foot, xterm, GTK 3, Qt 6 and Firefox in a labwc without a screen
+    bench/run.sh words [APP...]   swipes and takes offers there; with SECRET=1 and gtk, in a password field
     bench/turn.sh            rotation, other scales, quick hiding and showing
     bench/themes.sh          every theme, and changing it while the keyboard is up
     bench/dictation.sh       the light on the microphone, in each theme
     bench/desktop.sh BINARY  on the phone: opening, closing and the commands of the desktop
     bench/enable.sh BINARY   on the phone: enabling, removing the program, disabling
+    bench/swipes.sh BINARY   on the phone: reading swipes, processor time, memory, and whether it sleeps
     bench/phone.sh BINARY    on the phone: times and memory, beside the stock keyboard
 
-The last three run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
+The last four run in a labwc of their own and don't touch the desktop. `bench/run.sh` and its neighbours need the image
 `pkeys-bench` (`docker build -t pkeys-bench bench`).

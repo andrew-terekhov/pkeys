@@ -15,7 +15,7 @@ FREQUENCY = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b5
 # stays only when it is at least this frequent (Zipf scale: 3 is once in a million words). joined: how many words with
 # a hyphen, which wordfreq doesn't count.
 LANGUAGES = {
-    "en": dict(letters="abcdefghijklmnopqrstuvwxyz", spelling=["en/en_US", "en/en_GB"], most=100_000, rare=3.0, joined=2000),
+    "en": dict(letters="abcdefghijklmnopqrstuvwxyz", spelling=["en/en_US"], most=100_000, rare=2.6, joined=2000),
     "ru": dict(letters="абвгдежзийклмнопрстуфхцчшщъыьэюя", spelling=["ru_RU/ru_RU"], most=250_000, rare=2.6, joined=3000),
 }
 SINGLE = {"en": "ai", "ru": "авикосуя"}
@@ -123,7 +123,7 @@ def chosen(language, cache):
             continue
         out[shown or w] = p
     # A word without its apostrophe is only a mistake: "dont", but not "its".
-    whole = {w.replace("'", "").lower() for w in out if "'" in w}
+    whole = {w.replace("'", "").lower() for w in out if "'" in w and w in known}
     for w in [w for w in out if w.lower() in whole and w not in known]:
         del out[w]
 
