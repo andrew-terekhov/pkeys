@@ -168,6 +168,7 @@ starts pkeys again if it dies, and after five quick failures brings the stock ke
     bench/run.sh words [APP...]   swipes and takes offers there; with SECRET=1 and gtk, in a password field
     bench/turn.sh            rotation, other scales, quick hiding and showing
     bench/themes.sh          every theme, and changing it while the keyboard is up
+    bench/shots.sh           the pictures of words and swiping in the README
     bench/dictation.sh       the light on the microphone, in each theme
     bench/desktop.sh BINARY  on the phone: opening, closing and the commands of the desktop
     bench/flash.sh BINARY    on the phone: records the change from one window to another and back

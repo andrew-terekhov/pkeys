@@ -52,6 +52,8 @@ Touch `123` and slide to a sign without lifting the finger: it is written when y
 
 ## Words
 
+![Words offered while typing, a finger halfway through swiping "morning", and what else the swipe could have been](docs/words.jpg)
+
 While you type a word, the three likeliest stand above the letters, in the place of esc, ctrl and the arrows; a tap
 writes one. Nothing is ever corrected by itself. The keys are back when the word is finished, or after × at the right,
 which sends the words away until the next one. In a terminal the keys always stay.
