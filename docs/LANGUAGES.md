@@ -12,11 +12,16 @@ At first there is only English. In `~/.config/pkeys/config`:
 | `ru` | Russian |
 | `fr` | French, AZERTY |
 | `de` | German, QWERTZ |
+| `nl` | Dutch |
+| `nl-be` | Dutch as in Belgium, AZERTY |
 
 French and German letters are where the iPhone has them, and held ones have what they have there and a little more, the
 likeliest first. One key differs: after `n` the French iPhone has a key that writes an apostrophe after a letter and a
 lone `´` anywhere else. Here it is always the apostrophe, as pkeys doesn't know what stands before the cursor. `´`
 never joins a letter on the iPhone either; é, è and ê are behind `e`.
+
+Dutch has the keys of English, and `nl-be` those of French, as in Belgium. Behind their vowels ë, ï, ö and ü come
+right after the acute ones. Both write the same words.
 
 Only those named are there, and the first is the one it starts with: `languages = ru, en` starts with Russian. The
 globe goes from one to the next; with a single language there is no globe. The line is read each time the keyboard comes
@@ -90,7 +95,8 @@ keep. wordfreq has some 40 languages. Mind the licence of the spelling dictionar
 
     words/make.sh mn
 
-This writes `words/mn.words`, and pkeys finds it by its name. A letter behind a held key is swiped over that key:
+This writes `words/mn.words`, and pkeys finds it by its name. A code with a hyphen is the same language on other keys
+and has the same words: `nl-be` reads `nl.words`, and learns into the same file as `nl`. A letter behind a held key is swiped over that key:
 `fold` in `words/src/lib.rs` must know which one, if it is more than an accent that the table there has.
 
 ### Limits

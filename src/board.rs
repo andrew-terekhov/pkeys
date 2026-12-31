@@ -196,6 +196,39 @@ pub const LANGUAGES: &[Language] = &[
             ('€', "$£¥₩₽"),
         ],
     },
+    Language {
+        code: "nl",
+        name: "NL",
+        abc: "ABC",
+        pages: [
+            ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
+            ["1234567890", "-/:;()€&@\"", ".,?!'"],
+            ["[]{}#%^*+=", "_\\|~<>$£¥•", ".,?!'"],
+        ],
+        first: NL,
+    },
+    // Dutch as in Belgium, on the keys of French.
+    Language {
+        code: "nl-be",
+        name: "NL",
+        abc: "ABC",
+        pages: [
+            ["azertyuiop", "qsdfghjklm", "wxcvbn'"],
+            ["1234567890", "-/:;()€&@\"", ".,?!'"],
+            ["[]{}#%^*+=", "_\\|~<>$£¥•", ".,?!'"],
+        ],
+        first: NL,
+    },
+];
+/// Dutch needs ë, ï, ö and ü right after the acute ones.
+const NL: &[(char, &str)] = &[
+    ('e', "éëèêęėē"),
+    ('i', "íïîìįī"),
+    ('o', "óöôòœõøō"),
+    ('u', "úüûùū"),
+    ('a', "áäàâæãåā"),
+    ('y', "ÿ"),
+    ('€', "$£¥₩₽"),
 ];
 /// The page with the first kind of emoji; the others come after it.
 pub const EMOJI: usize = 3;
@@ -1246,9 +1279,14 @@ mod tests {
 
     #[test]
     fn holding_gives_the_letter_behind() {
-        for (language, keys, want) in
-            [("en", "auioe", "áúíóé"), ("ru", "еь", "ёъ"), ("fr", "aeucioy'", "àéùçîôÿ`"), ("de", "saeuioy", "ßàéûîôÿ")]
-        {
+        for (language, keys, want) in [
+            ("en", "auioe", "áúíóé"),
+            ("ru", "еь", "ёъ"),
+            ("fr", "aeucioy'", "àéùçîôÿ`"),
+            ("de", "saeuioy", "ßàéûîôÿ"),
+            ("nl", "aeuioy", "áéúíóÿ"),
+            ("nl-be", "aeuioy'", "áéúíóÿ`"),
+        ] {
             let mut h = Hand::with(language);
             keys.chars().for_each(|c| h.hold(c));
             assert_eq!(h.text(), want, "{language}");
@@ -1256,6 +1294,10 @@ mod tests {
         // Its own come first, and none is there twice.
         let h = Hand::with("fr");
         assert_eq!(h.0.behind(Key::Char('a')).collect::<String>(), "àâæáäãåāª");
+        for language in ["nl", "nl-be"] {
+            let h = Hand::with(language);
+            assert_eq!(h.0.behind(Key::Char('e')).collect::<String>(), "éëèêęėē", "{language}");
+        }
         let mut h = Hand::with("de");
         h.tap(Key::Symbols);
         h.hold('"');
@@ -1300,7 +1342,7 @@ mod tests {
     #[test]
     fn ctrl_takes_the_letter_shown() {
         use keymap::{ALT, CTRL, SUPER};
-        for language in ["fr", "de"] {
+        for language in ["fr", "de", "nl-be"] {
             let mut h = Hand::with(language);
             for c in 'a'..='z' {
                 for (k, with) in [(Key::Ctrl, CTRL), (Key::Alt, ALT), (Key::Super, SUPER)] {
@@ -1322,7 +1364,7 @@ mod tests {
     #[test]
     fn the_strip_of_a_held_key() {
         let sizes = [(320, 568), (414, 896), (768, 1024), (568, 320), (896, 414), (1024, 768)];
-        for ((w, h), language) in sizes.into_iter().flat_map(|s| ["en", "fr", "de"].map(|l| (s, l))) {
+        for ((w, h), language) in sizes.into_iter().flat_map(|s| ["en", "fr", "de", "nl", "nl-be"].map(|l| (s, l))) {
             let mut h = {
                 let mut b = Board::default();
                 b.choose(&codes(language));

@@ -34,14 +34,14 @@ offered, since typing that letter is as quick. One that is the same but for ё, 
 
 On 5000 sentences each from Tatoeba, by `words/examples/keys.rs`:
 
-| | Russian | English |
-|---|---|---|
-| Words of the text that the list has | 98.7 % | 98.8 % |
-| Offered before the last letter | 60.9 % | 64.2 % |
-| Keys saved, counting the space and the tap on the offer | 31.0 % | 35.2 % |
-| The same when it learns from the text as it goes | 32.5 % | 36.7 % |
-| Right after three letters, in words of five or more: first | 27.2 % | 42.9 % |
-| among the three | 45.6 % | 66.6 % |
+| | Russian | English | Dutch |
+|---|---|---|---|
+| Words of the text that the list has | 98.7 % | 98.8 % | 99.1 % |
+| Offered before the last letter | 60.9 % | 64.2 % | 62.6 % |
+| Keys saved, counting the space and the tap on the offer | 31.0 % | 35.2 % | 35.2 % |
+| The same when it learns from the text as it goes | 32.5 % | 36.7 % | 36.5 % |
+| Right after three letters, in words of five or more: first | 27.2 % | 42.9 % | 38.3 % |
+| among the three | 45.6 % | 66.6 % | 58.6 % |
 
 How much of a text the list has, by its size: Russian 94.2 % with 50 000 words, 96.9 % with 100 000, 98.7 % with
 200 000. English 98.3 % with 50 000 and 98.7 % with all.
@@ -92,7 +92,10 @@ carelessness in English shows how much that says:
 | usual | 94.2 %, 99.1 % | 91.6 %, 98.7 % |
 | careless | 84.6 %, 94.7 % | 82.6 %, 94.6 % |
 
-In English, people are between the last two. Russian thumbs weren't measured. To do that, on the phone:
+Dutch, made up as the usual ones, for words in the list: 90.3 %, 98.2 % on the keys of `nl` and 90.6 %, 98.3 % on those
+of `nl-be`.
+
+In English, people are between the last two. Russian and Dutch thumbs weren't measured. To do that, on the phone:
 
     pkeys practice ru 100 ru.tsv
 

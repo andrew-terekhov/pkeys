@@ -3,9 +3,9 @@
 ![The dark and the light theme, two of Omarchy, and emoji](docs/themes.jpg)
 
 An on-screen keyboard for wlroots desktops (labwc, sway) on phones. English, and in the settings Russian, French
-(AZERTY) and German (QWERTZ), laid out as on an iPhone, with emoji and a row with esc, ctrl and the arrows. It has keys
+(AZERTY), German (QWERTZ) and Dutch, laid out as on an iPhone, with emoji and a row with esc, ctrl and the arrows. It has keys
 for Super (twice for Super alone), for putting it away and for starting dictation, and buzzes for each key where
-feedbackd runs. In English and Russian it offers words as you type, and writes a word when a finger slides over its
+feedbackd runs. In English, Russian and Dutch it offers words as you type, and writes a word when a finger slides over its
 letters. It needs few megabytes: the processor draws only the keys that changed.
 
     pkeys                starts it and shows it; when it already runs, only shows it
@@ -44,7 +44,8 @@ Themes are `dark`, `light` and `system`, which takes the colours of the theme of
 changes.
 `dictation` is what the microphone runs, in a shell.
 `sounds` are two soft notes when dictation starts and two lower ones when it stops; `off` silences them.
-`languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY) and `de` (QWERTZ).
+`languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY), `de` (QWERTZ),
+`nl` and `nl-be` (Dutch on AZERTY, as in Belgium).
 Without this line there is only English, and no globe.
 `suggestions`, `swipe`, `learn` and `capitals` are described below; `off` turns each of them off.
 Another input method, such as Fcitx, needs both `suggestions` and `swipe` off, and may still have to be started again
@@ -104,7 +105,7 @@ letters come back.
 `PKEYS_PROF=1` writes how long each press took: from the finger to the key sent, to the frame drawn, and to
 the frame on the screen, and how long it took to read a swipe. It never writes which key or word it was.
 
-The words are in `en.words` and `ru.words`, in a folder `words` beside the program, in `/usr/share/pkeys`, or in the one
+The words are in `en.words`, `ru.words` and `nl.words`, in a folder `words` beside the program, in `/usr/share/pkeys`, or in the one
 that `PKEYS_WORDS` names. Without them everything else works as before.
 
 Needs `wlr-layer-shell-v1`, `virtual-keyboard-v1`, and Inter, Noto Sans or DejaVu Sans; for emoji Noto Color Emoji.

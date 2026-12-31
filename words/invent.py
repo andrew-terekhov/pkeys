@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""invent.py en|ru TEXT COUNT [aim=0.3] [ends=0.35] [round=0.5] [shake=0.03] [speed=1]: made up swipes over the words
+"""invent.py en|ru|nl|nl-be TEXT COUNT [aim=0.3] [ends=0.35] [round=0.5] [shake=0.03] [speed=1]: made up swipes over the words
 of a text, for examples/score.rs. Lengths are in widths of a key: how far from the middles of the keys the finger aims
 (at the ends more), how much it rounds corners, how it trembles. Not people: only for languages without swipes of any,
 and to see what each kind of carelessness costs."""
 import random, re, sys
 
-ROWS = {"en": ["qwertyuiop", "asdfghjkl", "zxcvbnm"], "ru": ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"]}
+ROWS = {
+    "en": ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
+    "ru": ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"],
+    "nl": ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
+    "nl-be": ["azertyuiop", "qsdfghjklm", "wxcvbn'"],
+}
 language, text, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
 how = dict(aim=0.3, ends=0.35, round=0.5, shake=0.03, speed=1.0) | {k: float(v) for k, v in (a.split("=") for a in sys.argv[4:])}
 rows = ROWS[language]
