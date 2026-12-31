@@ -22,6 +22,20 @@ pub fn needs_colour(c: char) -> bool {
     c == '❤'
 }
 
+pub fn has(c: char) -> bool {
+    KINDS.iter().any(|k| k.contains(c))
+}
+
+/// The UTF-8 text of an emoji as it should be committed, including the colour selector where needed.
+pub fn utf8(c: char) -> String {
+    let mut s = String::with_capacity(8);
+    s.push(c);
+    if needs_colour(c) {
+        s.push(COLOUR);
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,5 +45,14 @@ mod tests {
         for k in KINDS {
             assert_eq!(k.chars().count(), 3 * WIDE, "{k}");
         }
+    }
+
+    #[test]
+    fn utf8_includes_colour_selector_where_needed() {
+        assert!(has('😀'));
+        assert!(has('❤'));
+        assert!(!has('a'));
+        assert_eq!(utf8('😀'), "😀");
+        assert_eq!(utf8('❤'), "❤\u{fe0f}");
     }
 }

@@ -117,6 +117,9 @@ struct App {
     compose: Compose,
     /// None when the desktop has none, or another program is it.
     method: Option<zwp_input_method_v2::ZwpInputMethodV2>,
+    /// Committed input-method state (updated on Done): active text field and Done event count.
+    im_active: bool,
+    im_serial: u32,
     field: Told,
     /// The words of the language that is on, while the keys are shown, and which language that is.
     words: Option<Words>,
@@ -398,12 +401,7 @@ impl App {
             for o in out.drain(..) {
                 match o {
                     Out::Back => self.stroke(Stroke { code: keymap::BACK, shift: false, group: 0 }, 0),
-                    Out::Char(c) => {
-                        self.stroke_of(c);
-                        if emoji::needs_colour(c) {
-                            self.stroke_of(emoji::COLOUR);
-                        }
-                    }
+                    Out::Char(c) => self.emit_char(c),
                 }
             }
         }
@@ -486,6 +484,24 @@ impl App {
             self.compose.write(as_sent, now, out);
         }
         self.compose.swipe(&found, shift, sent.then_some(as_sent), now, out);
+    }
+
+    fn emit_char(&self, c: char) {
+        // Chromium/Ozone truncates non-BMP (> U+FFFF) XKB keysyms from virtual-keyboard-v1 into replacement
+        // boxes; commit emoji and supplementary-plane characters as UTF-8 over input-method-v2 whenever a
+        // text-input-v3 field is active, keeping the virtual-keyboard fallback for non-IME clients.
+        if (c as u32 > 0xFFFF || emoji::has(c))
+            && self.im_active
+            && let Some(m) = &self.method
+        {
+            m.commit_string(emoji::utf8(c));
+            m.commit(self.im_serial);
+            return;
+        }
+        self.stroke_of(c);
+        if emoji::needs_colour(c) {
+            self.stroke_of(emoji::COLOUR);
+        }
     }
 
     fn stroke_of(&self, c: char) {
@@ -842,9 +858,14 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for App {
                 };
                 s.field.kind = (hint, number(purpose, |p| p as u32));
             }
-            Event::Done => s.heard(),
+            Event::Done => {
+                s.im_serial = s.im_serial.wrapping_add(1);
+                s.im_active = s.field.on;
+                s.heard();
+            }
             Event::Unavailable => {
                 eprintln!("another input method is there: words are only guessed from what is typed here");
+                s.im_active = false;
                 if let Some(m) = s.method.take() {
                     m.destroy();
                 }
@@ -936,9 +957,10 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
     let keys = maker.create_virtual_keyboard(&seat, &qh, ());
     give_keymap(&keys).map_err(|e| text(&e))?;
     let config = Config::read();
-    // It only listens to what the field is and what is written there. Letters go by the virtual keyboard.
-    let method = need::<zwp_input_method_manager_v2::ZwpInputMethodManagerV2>(&globals, &qh, 1).ok();
-    let method = method.filter(|_| config.suggestions || config.swipe).map(|m| m.get_input_method(&seat, &qh, ()));
+    // Listens to the field for words/capitals and commits emoji/non-BMP UTF-8 where virtual-keyboard keysyms fail.
+    let method = need::<zwp_input_method_manager_v2::ZwpInputMethodManagerV2>(&globals, &qh, 1)
+        .ok()
+        .map(|m| m.get_input_method(&seat, &qh, ()));
     let sizes = need::<zxdg_output_manager_v1::ZxdgOutputManagerV1>(&globals, &qh, 3).ok();
     globals.contents().with_list(|l| {
         for g in l.iter().filter(|g| g.interface == "wl_output") {
@@ -979,6 +1001,8 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         policy: Policy::default(),
         compose: Compose::default(),
         method,
+        im_active: false,
+        im_serial: 0,
         field: Told::default(),
         words: None,
         speaks: None,
