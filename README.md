@@ -47,6 +47,8 @@ changes.
 `languages` are the ones the globe goes through, the first one first: `en`, `ru`, `fr` (AZERTY) and `de` (QWERTZ).
 Without this line there is only English, and no globe.
 `suggestions`, `swipe`, `learn` and `capitals` are described below; `off` turns each of them off.
+Another input method, such as Fcitx, needs both `suggestions` and `swipe` off, and may still have to be started again
+after the emoji were open.
 
 Touch `123` and slide to a sign without lifting the finger: it is written when you lift it, and the letters are back.
 

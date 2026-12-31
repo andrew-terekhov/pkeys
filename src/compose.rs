@@ -56,6 +56,8 @@ pub struct Compose {
     field: Field,
     /// What stands before the cursor, or the end of it; None when that isn't known.
     before: Option<String>,
+    /// That was known before the last character too.
+    sure: bool,
     /// The cursor is inside of a word.
     inside: bool,
     /// The last word as it was swiped, with the space before it if that came with it.
@@ -131,6 +133,25 @@ fn change(old: &str, new: &str, out: &mut Vec<Out>) {
 impl Compose {
     pub fn field(&self) -> Field {
         self.field
+    }
+
+    /// What should stand before this character, which was written last. None when that isn't known.
+    pub fn before(&self, c: char) -> Option<String> {
+        self.before.as_ref().and_then(|b| b.strip_suffix(c)).filter(|_| self.sure).map(String::from)
+    }
+
+    /// The field is empty before the cursor, as far as was sent and by the app's own word.
+    pub fn nothing(&self) -> bool {
+        self.before.as_deref() == Some("") && self.heard.as_ref().is_some_and(|h| h.0.is_empty())
+    }
+
+    /// Whether the app has said since then that this stands before the cursor, or anything at all if that isn't known.
+    /// Of an app that never says anything nothing can be expected.
+    pub fn shows(&self, since: f64, want: Option<&str>) -> bool {
+        let Some((heard, at)) = &self.heard else { return true };
+        // After Enter and Tab only the end is known, and of a long text only the end is kept.
+        let end = |w: &str| w.starts_with(['\n', ' ']) || heard.chars().count() >= MOST;
+        *at > since && want.is_none_or(|w| heard == w || !w.is_empty() && end(w) && heard.ends_with(w))
     }
 
     /// Another field, with nothing known of it but its kind.
@@ -278,6 +299,7 @@ impl Compose {
         }
         self.leave();
         out.push(Out::Char(c));
+        self.sure = self.before.is_some();
         if self.before.is_none() && !in_word(c) {
             self.before = Some(String::new());
         }
@@ -371,6 +393,24 @@ impl Compose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_shows_what_a_key_did() {
+        let mut c = Compose::default();
+        c.enter(Field::Text);
+        c.write('😀', 1.0, &mut vec![]);
+        assert_eq!(c.before('😀').as_deref(), Some(""));
+        assert!(c.shows(1.0, Some("x")), "it never said anything");
+        c.heard(Some(("a😀", "")), 1.1);
+        assert!(!c.shows(1.2, Some("a😀")), "that was before");
+        assert!(!c.shows(1.0, Some("a")) && !c.shows(1.0, Some("")) && !c.shows(1.0, Some("😀")));
+        assert!(c.shows(1.0, Some("a😀")) && c.shows(1.0, None));
+        c.heard(Some(("a\n", "")), 1.3);
+        assert!(c.shows(1.2, Some("\n")));
+        c.unknown(2.0);
+        c.write('🔥', 2.1, &mut vec![]);
+        assert_eq!(c.before('🔥'), None);
+    }
 
     /// An app that does what it is told, and the keyboard's idea of it.
     struct App(Compose, String, f64);
