@@ -3,7 +3,7 @@
 One process, one thread, one loop in `src/main.rs`. It waits for the compositor, for its own socket and for a few
 files, and does nothing in between: no timer runs while no key is held, nothing moves and nobody dictates.
 
-    finger ──> main ──> board ──> main ──> compose ──> keymap ──> virtual keyboard ──> the app
+    finger ──> main ──> board ──> main ──> compose ──> line ──> virtual keyboard ──> the app
                           │                   │
                           │                 words (which word is meant)
                           └──> look ──> screen ──> the compositor
@@ -18,6 +18,7 @@ What was typed is sent before anything is drawn, so drawing never delays a lette
 | `words/` | A crate of its own: word lists, completing, reading swipes. See [WORDS.md](WORDS.md) |
 | `practice.rs` | Writing down swipes on purpose, to measure how well they are read |
 | `keymap.rs` | Which key of a real keyboard writes a character; the xkb keymap |
+| `line.rs` | What is on its way to the app, in order: keys, and emoji as text |
 | `emoji.rs` | The emoji, by kind |
 | `look.rs` | Draws the keys that look different from before |
 | `screen.rs` | The buffers shared with the compositor |
@@ -79,6 +80,17 @@ app, in terminals and in XWayland. The keymap has four layouts, which is all tha
 | 1 | American. Spare keys hold what no layout has: é, €, №, « |
 | 2 | Russian, on the keys where it really is |
 | 3, 4 | Emoji |
+
+Emoji beyond `U+FFFF` go as text by `zwp_input_method_v2` where the app takes that, because Chromium cuts their keysyms
+to 16 bits: 😀 became `U+F600`. Elsewhere, as in XWayland, they are keys. `line.rs` keeps the order of the two:
+
+- The compositor drops text that crosses with news of the field. A `wl_display.sync` after it tells, and it goes again.
+- GTK and Firefox may read text before a key that came first, when they are busy. So an emoji right after a key waits
+  until the app has said what the key did, for 0.6 s at most. In an app that lags further behind than that, a Back and
+  the emoji after it can still change places. Keys never wait for the app, only for an emoji before them.
+
+There can be only one input method. With `suggestions` and `swipe` both off, pkeys is it only from when the emoji are
+opened until the keyboard is away.
 
 With ctrl, alt or Super a key is always sent in layout 1, so ctrl with С on the Russian page is the ctrl+C that apps
 know. An emoji must be one character. The red heart gets `U+FE0F` after it to be in colour.

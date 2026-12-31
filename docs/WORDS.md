@@ -114,7 +114,7 @@ asks for a hundred words and writes down how the finger went. Then, where the so
 Apps get keys, as from a real keyboard, so words work in terminals and in XWayland too. A word is replaced by as many
 Backs as it takes, but only as far as the two differ.
 
-pkeys is also an input method (`zwp_input_method_v2`), but only to listen: it learns what the field is for and what
+pkeys is also an input method (`zwp_input_method_v2`). For words it only listens: it learns what the field is for and what
 stands around the cursor. If the app doesn't say, it goes by what it sent itself, and after a touch in the app it offers
 nothing until the next word begins. Where another input method runs, it does the same.
 

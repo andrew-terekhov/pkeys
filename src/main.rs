@@ -8,6 +8,7 @@ mod config;
 mod dictation;
 mod emoji;
 mod keymap;
+mod line;
 mod look;
 mod place;
 mod policy;
@@ -15,11 +16,12 @@ mod practice;
 mod screen;
 mod sound;
 
-use board::{Board, Key, OFFERS, Shape, Touch, Typed};
+use board::{Board, EMOJI, Key, OFFERS, Shape, Touch, Typed};
 use buzz::Buzz;
 use compose::{Compose, Field, Out};
 use config::Config;
 use keymap::Stroke;
+use line::{Act, Line};
 use look::Look;
 use pkeys_words::Words;
 use place::Place;
@@ -115,8 +117,10 @@ struct App {
     place: Option<Place>,
     policy: Policy,
     compose: Compose,
-    /// None when the desktop has none, or another program is it.
+    /// Who makes one. None when the desktop has none, or another program is it.
+    methods: Option<(zwp_input_method_manager_v2::ZwpInputMethodManagerV2, wl_seat::WlSeat)>,
     method: Option<zwp_input_method_v2::ZwpInputMethodV2>,
+    line: Line,
     /// Committed input-method state (updated on Done): active text field and Done event count.
     im_active: bool,
     im_serial: u32,
@@ -298,6 +302,10 @@ impl App {
         self.fitted.0 = 0;
         self.owed = false;
         self.away.jump(1.0);
+        if self.method.is_some() && !self.config.suggestions && !self.config.swipe && self.line.idle() {
+            self.unattend();
+            self.compose.enter(Field::Unknown);
+        }
     }
 
     fn command(&mut self, what: &str) {
@@ -368,13 +376,14 @@ impl App {
         let now = clock();
         let mut out = vec![];
         for t in std::mem::take(&mut self.typed) {
+            let nothing = self.compose.nothing();
             match t {
                 Typed::Char(c, 0) => self.compose.write(c, now, &mut out),
                 Typed::Key(keymap::BACK, 0) => self.compose.back(now, &mut out),
                 Typed::Char(c, with) => {
                     self.compose.unknown(now);
                     if let Some(s) = keymap::stroke(c) {
-                        self.stroke(s, with);
+                        self.line.add(Act::Key(s, with));
                     }
                 }
                 Typed::Key(code, with) => {
@@ -383,7 +392,7 @@ impl App {
                     } else {
                         self.compose.unknown(now)
                     }
-                    self.stroke(Stroke { code, shift: false, group: 0 }, with);
+                    self.line.add(Act::Key(Stroke { code, shift: false, group: 0 }, with));
                 }
                 Typed::Offer(i) => {
                     let word = self.board.offer(i).map(String::from).unwrap_or_default();
@@ -400,11 +409,21 @@ impl App {
             }
             for o in out.drain(..) {
                 match o {
-                    Out::Back => self.stroke(Stroke { code: keymap::BACK, shift: false, group: 0 }, 0),
-                    Out::Char(c) => self.emit_char(c),
+                    Out::Back => {
+                        let s = Stroke { code: keymap::BACK, shift: false, group: 0 };
+                        self.line.add(if nothing { Act::Vain(s) } else { Act::Key(s, 0) });
+                    }
+                    Out::Char(c) if line::wide(c) => self.line.add(Act::Text(c, self.compose.before(c))),
+                    Out::Char(c) => {
+                        let more = emoji::needs_colour(c).then_some(emoji::COLOUR);
+                        for s in [Some(c), more].into_iter().flatten().filter_map(keymap::stroke) {
+                            self.line.add(Act::Key(s, 0));
+                        }
+                    }
                 }
             }
         }
+        self.pass();
         let _ = self.conn.flush();
         if let Some(p) = &mut self.press
             && p.sent == 0.0
@@ -486,28 +505,51 @@ impl App {
         self.compose.swipe(&found, shift, sent.then_some(as_sent), now, out);
     }
 
-    fn emit_char(&self, c: char) {
-        // Chromium/Ozone truncates non-BMP (> U+FFFF) XKB keysyms from virtual-keyboard-v1 into replacement
-        // boxes; commit emoji and supplementary-plane characters as UTF-8 over input-method-v2 whenever a
-        // text-input-v3 field is active, keeping the virtual-keyboard fallback for non-IME clients.
-        if (c as u32 > 0xFFFF || emoji::has(c))
-            && self.im_active
-            && let Some(m) = &self.method
-        {
-            m.commit_string(emoji::utf8(c));
-            m.commit(self.im_serial);
-            return;
-        }
-        self.stroke_of(c);
-        if emoji::needs_colour(c) {
-            self.stroke_of(emoji::COLOUR);
+    /// Sends what doesn't have to wait.
+    fn pass(&mut self) {
+        let now = clock();
+        while let Some(a) = self.line.next(now, self.im_active, |since, before| self.compose.shows(since, before)) {
+            match (a, &self.method) {
+                (Act::Text(c, _), Some(m)) if self.im_active => {
+                    m.commit_string(c.into());
+                    m.commit(self.im_serial);
+                    self.conn.display().sync(&self.qh, Sent(self.im_serial));
+                    self.line.asked(c, self.im_serial);
+                }
+                (Act::Text(c, _), _) => {
+                    if let Some(s) = keymap::stroke(c) {
+                        self.stroke(s, 0);
+                        self.line.keyed(now);
+                    }
+                }
+                (Act::Vain(s), _) => self.stroke(s, 0),
+                (Act::Key(s, with), _) => {
+                    self.stroke(s, with);
+                    self.line.keyed(now);
+                }
+            }
         }
     }
 
-    fn stroke_of(&self, c: char) {
-        if let Some(s) = keymap::stroke(c) {
-            self.stroke(s, 0);
+    /// There can be only one input method. Who wants neither words nor swipes may have another, so then this is it only
+    /// from when the emoji are opened until the keyboard is away.
+    fn attend(&mut self) {
+        if self.method.is_none()
+            && let Some((m, seat)) = &self.methods
+            && (self.config.suggestions || self.config.swipe || self.role.is_some() && self.board.page >= EMOJI)
+        {
+            self.im_serial = 0;
+            self.method = Some(m.get_input_method(seat, &self.qh, ()));
         }
+    }
+
+    fn unattend(&mut self) {
+        if let Some(m) = self.method.take() {
+            m.destroy();
+        }
+        self.im_active = false;
+        self.field = Told::default();
+        self.line.lost();
     }
 
     fn stroke(&self, s: Stroke, with: u32) {
@@ -531,6 +573,7 @@ impl App {
         let kind = if self.field.on { Field::of(self.field.kind.0, self.field.kind.1) } else { Field::Unknown };
         if std::mem::take(&mut self.field.new) {
             self.compose.enter(kind);
+            self.line.enter();
         }
         self.compose.kind(kind);
         // Some fields want small letters only: names of users, for one.
@@ -649,8 +692,15 @@ impl App {
     /// Milliseconds until something has to happen by itself.
     fn sleep(&self, now: f64) -> i32 {
         let stuck = (self.away.moving()).then_some(self.waiting).flatten().map(|t| t + 0.26);
-        let next =
-            self.board.next().into_iter().chain(self.policy.next()).chain(stuck).chain(self.ask).min_by(f64::total_cmp);
+        let next = self
+            .board
+            .next()
+            .into_iter()
+            .chain(self.policy.next())
+            .chain(stuck)
+            .chain(self.ask)
+            .chain(self.line.until)
+            .min_by(f64::total_cmp);
         next.map_or(-1, |t| ((t - now) * 1000.0).ceil().max(0.0) as i32)
     }
 }
@@ -753,6 +803,23 @@ impl Dispatch<wl_callback::WlCallback, ()> for App {
         _: &QueueHandle<App>,
     ) {
         s.waiting = None;
+    }
+}
+
+/// The compositor has read the text that was meant for this state of the field.
+struct Sent(u32);
+
+impl Dispatch<wl_callback::WlCallback, Sent> for App {
+    fn event(
+        s: &mut App,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        meant: &Sent,
+        _: &Connection,
+        _: &QueueHandle<App>,
+    ) {
+        s.line.read(meant.0, s.im_serial);
+        s.pass();
     }
 }
 
@@ -862,13 +929,13 @@ impl Dispatch<zwp_input_method_v2::ZwpInputMethodV2, ()> for App {
                 s.im_serial = s.im_serial.wrapping_add(1);
                 s.im_active = s.field.on;
                 s.heard();
+                s.pass();
             }
             Event::Unavailable => {
                 eprintln!("another input method is there: words are only guessed from what is typed here");
-                s.im_active = false;
-                if let Some(m) = s.method.take() {
-                    m.destroy();
-                }
+                s.methods = None;
+                s.unattend();
+                s.pass();
             }
             _ => {}
         }
@@ -957,10 +1024,8 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
     let keys = maker.create_virtual_keyboard(&seat, &qh, ());
     give_keymap(&keys).map_err(|e| text(&e))?;
     let config = Config::read();
-    // Listens to the field for words/capitals and commits emoji/non-BMP UTF-8 where virtual-keyboard keysyms fail.
-    let method = need::<zwp_input_method_manager_v2::ZwpInputMethodManagerV2>(&globals, &qh, 1)
-        .ok()
-        .map(|m| m.get_input_method(&seat, &qh, ()));
+    // It listens to what the field is and what is written there, and writes emoji. Letters go by the virtual keyboard.
+    let methods = need(&globals, &qh, 1).ok().map(|m| (m, seat.clone()));
     let sizes = need::<zxdg_output_manager_v1::ZxdgOutputManagerV1>(&globals, &qh, 3).ok();
     globals.contents().with_list(|l| {
         for g in l.iter().filter(|g| g.interface == "wl_output") {
@@ -1000,7 +1065,9 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         place,
         policy: Policy::default(),
         compose: Compose::default(),
-        method,
+        methods,
+        method: None,
+        line: Line::default(),
         im_active: false,
         im_serial: 0,
         field: Told::default(),
@@ -1026,6 +1093,7 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         qh,
         conn: conn.clone(),
     };
+    app.attend();
     // The outputs say their scale and size.
     queue.roundtrip(&mut app).map_err(|e| text(&e))?;
     app.warm()?;
@@ -1039,6 +1107,10 @@ fn run(socket: UnixDatagram, shown: bool, place: Option<Place>, dictation: dicta
         let now = clock();
         app.board.tick(now, &mut app.typed);
         app.send();
+        app.attend();
+        if app.line.until.is_some_and(|t| now >= t) {
+            app.pass();
+        }
         let d = app.policy.tick(app.up(), now);
         app.follow(d);
         if app.ask.is_some_and(|t| now >= t) {
