@@ -17,8 +17,9 @@ FREQUENCY = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/525f9b5
 LANGUAGES = {
     "en": dict(letters="abcdefghijklmnopqrstuvwxyz", spelling=["en/en_US"], most=100_000, rare=2.6, joined=2000),
     "ru": dict(letters="абвгдежзийклмнопрстуфхцчшщъыьэюя", spelling=["ru_RU/ru_RU"], most=250_000, rare=2.6, joined=3000),
+    "nl": dict(letters="abcdefghijklmnopqrstuvwxyz", spelling=["nl_NL/nl_NL"], most=150_000, rare=2.6, joined=2000),
 }
-SINGLE = {"en": "ai", "ru": "авикосуя"}
+SINGLE = {"en": "ai", "ru": "авикосуя", "nl": "u"}
 # The same, in words with a hyphen: e-mail, t-shirt, x-ray.
 SINGLE_JOINED = {"en": {"e", "t", "x"}}
 # Words that spelling dictionaries leave out on purpose. Whoever uses them can still teach them to pkeys.
@@ -36,7 +37,9 @@ def fetch(cache, url):
 
 def forms(aff, dic):
     """All forms a spelling dictionary knows, and those it never offers."""
-    rules, never = {}, None
+    rules, never, wrong = {}, None, None
+    # FLAG long: each flag is two characters (Dutch).
+    wide = 2 if re.search(r"^FLAG\s+long", aff, re.M) else 1
     for line in aff.splitlines():
         p = line.split()
         if len(p) >= 5 and p[0] in ("SFX", "PFX"):
@@ -46,11 +49,16 @@ def forms(aff, dic):
             rules.setdefault(p[1], []).append((end, strip, add, when))
         elif p[:1] == ["NOSUGGEST"]:
             never = p[1]
+        elif p[:1] == ["FORBIDDENWORD"]:
+            wrong = p[1]
     all, hidden = set(), set()
     for line in dic.splitlines()[1:]:
         if not line.strip() or line[0] in "#\t":
             continue
         stem, _, flags = line.split()[0].partition("/")
+        flags = [flags[i : i + wide] for i in range(0, len(flags), wide)]
+        if wrong and wrong in flags:
+            continue
         ends, starts = {stem}, []
         for end, strip, add, when in (r for f in flags for r in rules.get(f, [])):
             if when.search(stem):
